@@ -1,3 +1,5 @@
+import { auth } from './auth.js';
+
 class Router {
   constructor() {
     this.routes = [];
@@ -6,8 +8,9 @@ class Router {
     window.addEventListener('popstate', () => this._handle());
 
     document.addEventListener('click', e => {
-      const a = e.target.closest('a[href]');
-      if (!a || a.dataset.external !== undefined) return;
+      if (e.defaultPrevented) return;
+      const a = e.target.closest('a');
+      if (!a || !a.hasAttribute('href') || a.dataset.external !== undefined) return;
       const url = new URL(a.href, location.origin);
       if (url.origin !== location.origin) return;
       e.preventDefault();
@@ -31,6 +34,13 @@ class Router {
     this._handle();
   }
 
+  replace(path) {
+    history.replaceState(null, '', path);
+    this._handle();
+  }
+
+  reload() { this._handle(); }
+
   _handle() {
     const path = location.pathname;
     for (const route of this.routes) {
@@ -38,7 +48,7 @@ class Router {
       if (!m) continue;
       const params = {};
       route.names.forEach((n, i) => { params[n] = m[i + 1]; });
-      if (route.auth && !window._auth?.isAuthenticated()) {
+      if (route.auth && !auth.isAuthenticated()) {
         this.navigate('/login');
         return;
       }

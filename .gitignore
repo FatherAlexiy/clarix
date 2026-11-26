@@ -32,3 +32,13 @@ Thumbs.db
 coverage.xml
 htmlcov/
 .pytest_cache/
+.ruff_cache/
+
+# Celery beat state files
+celerybeat-schedule*
+
+# Frontend tooling
+node_modules/
+# Playwright
+test-results/
+playwright-report/

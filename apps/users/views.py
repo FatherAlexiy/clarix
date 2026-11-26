@@ -1,18 +1,96 @@
+import hashlib
+import logging
+
 from django.conf import settings
-from rest_framework import generics, status, permissions
-from rest_framework.response import Response
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
-from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.exceptions import TokenError
-from .serializers import RegisterSerializer, UserSerializer
 from django.contrib.auth import get_user_model
+from django.contrib.auth.tokens import default_token_generator
+from django.core.cache import cache
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.utils.translation import gettext as _
+from rest_framework import generics, permissions, status
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.response import Response
+from rest_framework_simplejwt.exceptions import ExpiredTokenError, TokenError
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from config.rate_limits import (
+    _get_client_ip,
+    check_auth_refresh_limit,
+    check_change_password_limit,
+    check_email_confirm_limit,
+    check_login_limit,
+    check_password_reset_confirm_limit,
+    check_password_reset_limit,
+    check_password_reset_validate_limit,
+    check_register_limit,
+    check_usage_limit,
+    get_usage,
+)
+
+from .serializers import (
+    ChangePasswordSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
+    PasswordResetValidateSerializer,
+    RegisterSerializer,
+    UserSerializer,
+)
+from .tasks import send_email_change_email, send_password_reset_email
 
 User = get_user_model()
 
-_COOKIE = getattr(settings, 'JWT_COOKIE', {
-    'httponly': True, 'secure': False, 'samesite': 'Lax', 'path': '/',
-})
-_ACCESS_MAX_AGE  = int(settings.SIMPLE_JWT['ACCESS_TOKEN_LIFETIME'].total_seconds())
+logger = logging.getLogger(__name__)
+
+
+def _blacklist_all_user_tokens(user):
+    """Blacklist всех активных refresh-токенов пользователя."""
+    for token in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=token)
+
+
+def _prune_user_sessions(user):
+    """Вытесняет старейшие refresh-сессии сверх MAX_SESSIONS_PER_USER (рост таблицы ограничен)."""
+    keep = getattr(settings, 'MAX_SESSIONS_PER_USER', 10)
+    stale_ids = list(
+        OutstandingToken.objects.filter(user=user)
+        .order_by('-created_at')
+        .values_list('id', flat=True)[keep:]
+    )
+    if stale_ids:
+        OutstandingToken.objects.filter(id__in=stale_ids).delete()
+
+
+def _email_token_cache_key(uid_b64: str, token: str) -> str:
+    digest = hashlib.sha256(token.encode()).hexdigest()[:24]
+    return f'email-change:used:{uid_b64}:{digest}'
+
+
+def _email_token_used(uid_b64: str, token: str) -> bool:
+    return cache.get(_email_token_cache_key(uid_b64, token)) == 1
+
+
+def _mark_email_token_used(uid_b64: str, token: str):
+    cache.set(
+        _email_token_cache_key(uid_b64, token),
+        1,
+        timeout=getattr(settings, 'PASSWORD_RESET_TIMEOUT', 3600),
+    )
+
+
+_COOKIE = getattr(
+    settings,
+    'JWT_COOKIE',
+    {
+        'httponly': True,
+        'secure': False,
+        'samesite': 'Lax',
+        'path': '/',
+    },
+)
+_ACCESS_MAX_AGE = int(settings.SIMPLE_JWT['ACCESS_TOKEN_LIFETIME'].total_seconds())
 _REFRESH_MAX_AGE = int(settings.SIMPLE_JWT['REFRESH_TOKEN_LIFETIME'].total_seconds())
 
 
@@ -32,16 +110,33 @@ class RegisterView(generics.CreateAPIView):
     permission_classes = (permissions.AllowAny,)
     serializer_class = RegisterSerializer
 
+    def post(self, request, *args, **kwargs):
+        limited = check_register_limit(request)
+        if limited is not None:
+            return limited
+        return super().post(request, *args, **kwargs)
+
 
 class LoginView(generics.GenericAPIView):
     permission_classes = (permissions.AllowAny,)
 
     def post(self, request):
+        limited = check_login_limit(request)
+        if limited is not None:
+            return limited
         serializer = TokenObtainPairSerializer(data=request.data, context={'request': request})
-        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except AuthenticationFailed:
+            return Response(
+                {'detail': _('Неверный email или пароль.')},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
         data = serializer.validated_data
         response = Response({'detail': 'ok'})
         _set_auth_cookies(response, data['access'], data['refresh'])
+        if getattr(serializer, 'user', None):
+            _prune_user_sessions(serializer.user)
         return response
 
 
@@ -49,6 +144,9 @@ class RefreshView(generics.GenericAPIView):
     permission_classes = (permissions.AllowAny,)
 
     def post(self, request):
+        limited = check_auth_refresh_limit(request)
+        if limited is not None:
+            return limited
         refresh_token = request.COOKIES.get('refresh_token')
         if not refresh_token:
             return Response({'detail': 'No refresh token'}, status=status.HTTP_401_UNAUTHORIZED)
@@ -56,8 +154,16 @@ class RefreshView(generics.GenericAPIView):
         serializer = TokenRefreshSerializer(data={'refresh': refresh_token})
         try:
             serializer.is_valid(raise_exception=True)
-        except Exception:
-            response = Response({'detail': 'Token expired'}, status=status.HTTP_401_UNAUTHORIZED)
+        except ExpiredTokenError:
+            response = Response(
+                {'detail': _('Сессия истекла.')}, status=status.HTTP_401_UNAUTHORIZED
+            )
+            _clear_auth_cookies(response)
+            return response
+        except TokenError:
+            response = Response(
+                {'detail': _('Токен недействителен.')}, status=status.HTTP_401_UNAUTHORIZED
+            )
             _clear_auth_cookies(response)
             return response
 
@@ -82,9 +188,260 @@ class LogoutView(generics.GenericAPIView):
         return response
 
 
-class MeView(generics.RetrieveAPIView):
+class MeView(generics.RetrieveUpdateAPIView):
+    # PATCH /api/auth/me/ — обновление ui_preferences
     serializer_class = UserSerializer
     permission_classes = (permissions.IsAuthenticated,)
 
     def get_object(self):
         return self.request.user
+
+    def perform_update(self, serializer):
+        old_pending = serializer.instance.pending_email
+        serializer.save()
+        user = serializer.instance
+        if user.pending_email and user.pending_email != old_pending:
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            confirm_url = (
+                f'{getattr(settings, "FRONTEND_URL", "http://localhost:8000")}'
+                f'/confirm-email?uid={uid}&token={token}'
+            )
+            try:
+                send_email_change_email.delay(
+                    user.pending_email, confirm_url, settings.DEFAULT_FROM_EMAIL
+                )
+            except Exception:
+                logger.warning('email change: broker unavailable, sending synchronously')
+                send_email_change_email.apply(
+                    args=[user.pending_email, confirm_url, settings.DEFAULT_FROM_EMAIL]
+                )
+
+
+class EmailChangeConfirmView(generics.GenericAPIView):
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = PasswordResetValidateSerializer
+
+    def post(self, request):
+        limited = check_email_confirm_limit(request)
+        if limited is not None:
+            return limited
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        _BAD = Response(
+            {'detail': _('Ссылка недействительна или истекла.')},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+        if _email_token_used(serializer.validated_data['uid'], serializer.validated_data['token']):
+            return _BAD
+
+        try:
+            uid = force_str(urlsafe_base64_decode(serializer.validated_data['uid']))
+            user = User.objects.get(pk=uid)
+        except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+            return _BAD
+
+        if not user.pending_email or not default_token_generator.check_token(
+            user, serializer.validated_data['token']
+        ):
+            return _BAD
+
+        new_email = user.pending_email
+        if User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
+            return Response(
+                {'detail': _('Этот email уже занят.')},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        _mark_email_token_used(serializer.validated_data['uid'], serializer.validated_data['token'])
+
+        user.email = new_email
+        user.pending_email = None
+        user.save(update_fields=['email', 'pending_email'])
+
+        logger.info('email_changed: user=%s ip=%s', user.pk, _get_client_ip(None, request))
+        return Response({'email': user.email})
+
+
+class EmailChangeCancelView(generics.GenericAPIView):
+    """POST /api/auth/email/cancel/ — сброс неподтверждённой смены email."""
+
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def post(self, request):
+        user = request.user
+        if not user.pending_email:
+            return Response(
+                {'detail': _('Нет email, ожидающего подтверждения.')},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user.pending_email = None
+        user.save(update_fields=['pending_email'])
+        logger.info('email_change_cancelled: user=%s ip=%s', user.pk, _get_client_ip(None, request))
+        return Response({'email': user.email})
+
+
+class UsageView(generics.GenericAPIView):
+    """GET /api/auth/usage/ — использование и лимиты аккаунта (вкладка «Лимиты»)."""
+
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get(self, request):
+        limited = check_usage_limit(request)
+        if limited is not None:
+            return limited
+        user = request.user
+        notes = user.notes.all()
+        limits = {
+            k: v.get('rate')
+            for k, v in getattr(settings, 'RATE_LIMITS', {}).items()
+            if v.get('rate')
+        }
+        return Response(
+            {
+                'notes': {
+                    'total': notes.count(),
+                    'archived': notes.filter(is_archived=True).count(),
+                    'public': notes.filter(is_public=True).count(),
+                },
+                'sessions': {
+                    'active': OutstandingToken.objects.filter(user=user).count(),
+                    'max': getattr(settings, 'MAX_SESSIONS_PER_USER', 10),
+                },
+                'limits': limits,
+                'limits_detail': {
+                    group: detail
+                    for group in ('note_create', 'note_search')
+                    if (detail := get_usage(group, str(user.pk)))
+                },
+            }
+        )
+
+
+class ChangePasswordView(generics.GenericAPIView):
+    permission_classes = (permissions.IsAuthenticated,)
+    serializer_class = ChangePasswordSerializer
+
+    def post(self, request):
+        limited = check_change_password_limit(request)
+        if limited is not None:
+            return limited
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        user = request.user
+        current = serializer.validated_data['current_password']
+        new_pass = serializer.validated_data['new_password']
+
+        if not user.check_password(current):
+            return Response(
+                {'current_password': _('Текущий пароль введён неверно.')},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if user.check_password(new_pass):
+            return Response(
+                {'new_password': _('Новый пароль должен отличаться от текущего.')},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.set_password(new_pass)
+        user.save(update_fields=['password'])
+
+        logger.info('password_changed: user=%s ip=%s', user.pk, _get_client_ip(None, request))
+
+        _blacklist_all_user_tokens(user)
+
+        # Выпускаем новые токены чтобы сессия осталась активной
+        refresh = RefreshToken.for_user(user)
+        response = Response({'detail': _('Пароль успешно изменён.')})
+        _set_auth_cookies(response, str(refresh.access_token), str(refresh))
+        return response
+
+
+class PasswordResetRequestView(generics.GenericAPIView):
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = PasswordResetRequestSerializer
+
+    def post(self, request):
+        limited = check_password_reset_limit(request)
+        if limited is not None:
+            return limited
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data['email']
+
+        user = User.objects.filter(email__iexact=email).order_by('pk').first()
+        if user:
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            reset_url = (
+                f'{getattr(settings, "FRONTEND_URL", "http://localhost:8000")}'
+                f'/reset-password?uid={uid}&token={token}'
+            )
+            try:
+                send_password_reset_email.delay(email, reset_url, settings.DEFAULT_FROM_EMAIL)
+            except Exception:
+                logger.warning('password reset: broker unavailable, email not queued')
+
+        return Response(
+            {'detail': _('Если этот email зарегистрирован, вы получите письмо с инструкциями.')}
+        )
+
+
+class PasswordResetValidateTokenView(generics.GenericAPIView):
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = PasswordResetValidateSerializer
+
+    def post(self, request):
+        limited = check_password_reset_validate_limit(request)
+        if limited is not None:
+            return limited
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            uid = force_str(urlsafe_base64_decode(serializer.validated_data['uid']))
+            user = User.objects.get(pk=uid)
+            valid = default_token_generator.check_token(user, serializer.validated_data['token'])
+        except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+            valid = False
+
+        return Response({'valid': valid})
+
+
+class PasswordResetConfirmView(generics.GenericAPIView):
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = PasswordResetConfirmSerializer
+
+    def post(self, request):
+        limited = check_password_reset_confirm_limit(request)
+        if limited is not None:
+            return limited
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        _BAD = Response(
+            {'detail': _('Ссылка недействительна или истекла.')},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+        try:
+            uid = force_str(urlsafe_base64_decode(serializer.validated_data['uid']))
+            user = User.objects.get(pk=uid)
+        except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+            return _BAD
+
+        if not default_token_generator.check_token(user, serializer.validated_data['token']):
+            return _BAD
+
+        user.set_password(serializer.validated_data['new_password'])
+        user.save(update_fields=['password'])
+
+        logger.info('password_reset_done: user=%s ip=%s', user.pk, _get_client_ip(None, request))
+
+        _blacklist_all_user_tokens(user)
+
+        return Response({'detail': _('Пароль успешно изменён.')})

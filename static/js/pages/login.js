@@ -1,9 +1,10 @@
 import { auth } from '../auth.js';
-import { router } from '../router.js';
-import { toast } from '../components/toast.js';
+import { router } from '../spa-router.js';
 import { icon } from '../components/icons.js';
+import { t, setPageTitle } from '../i18n/index.js';
 
 export function renderLoginPage() {
+  setPageTitle(t('auth.login.title'));
   document.getElementById('app').innerHTML = `
     <div class="auth-shell">
       <header class="auth-header">
@@ -16,43 +17,47 @@ export function renderLoginPage() {
       <main class="auth-main">
         <div class="auth-card card">
           <div class="auth-card-body">
-            <h1 class="auth-card-title">Вход</h1>
-            <p class="auth-card-subtitle">Войдите в свой аккаунт</p>
+            <h1 class="auth-card-title">${t('auth.login.title')}</h1>
+            <p class="auth-card-subtitle">${t('auth.login.subtitle')}</p>
 
             <form id="login-form" class="auth-form" novalidate>
-              <div id="form-error" class="alert alert-error hidden"></div>
+              <div id="form-error" class="alert alert-error hidden" role="alert" aria-live="assertive"></div>
 
               <div class="form-group">
-                <label class="form-label" for="email">Email</label>
+                <label class="form-label" for="email">${t('common.email_label')}</label>
                 <input
                   id="email"
                   type="email"
                   class="form-input"
-                  placeholder="you@example.com"
+                  placeholder="${t('common.email_placeholder')}"
                   autocomplete="email"
                   required
                 >
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="password">Пароль</label>
+                <label class="form-label" for="password">${t('common.password_label')}</label>
                 <input
                   id="password"
                   type="password"
                   class="form-input"
-                  placeholder="Введите пароль"
+                  placeholder="${t('common.password_placeholder')}"
                   autocomplete="current-password"
                   required
                 >
               </div>
 
               <button type="submit" class="btn btn-primary btn-lg w-full" id="submit-btn">
-                Войти
+                ${t('auth.login.submit')}
               </button>
+
+              <div style="text-align:center;margin-top:.75rem">
+                <a href="/forgot-password" style="font-size:.875rem;color:var(--text-muted)">${t('auth.login.forgot')}</a>
+              </div>
             </form>
 
             <div class="auth-footer">
-              Нет аккаунта? <a href="/register">Зарегистрироваться</a>
+              ${t('auth.login.no_account')} <a href="/register">${t('auth.login.to_register')}</a>
             </div>
           </div>
         </div>
@@ -70,7 +75,7 @@ export function renderLoginPage() {
     const email    = document.getElementById('email').value.trim();
     const password = document.getElementById('password').value;
 
-    if (!email || !password) { showError('Заполните все поля'); return; }
+    if (!email || !password) { showError(t('common.fill_all_fields')); return; }
 
     setLoading(true);
     errorEl.classList.add('hidden');
@@ -79,7 +84,7 @@ export function renderLoginPage() {
       await auth.login(email, password);
       router.navigate('/notes');
     } catch (err) {
-      showError(err.message || 'Ошибка входа');
+      showError(err.message || t('auth.login.failed'));
       setLoading(false);
     }
   });
@@ -91,6 +96,6 @@ export function renderLoginPage() {
 
   function setLoading(on) {
     submitBtn.disabled = on;
-    submitBtn.textContent = on ? 'Вход...' : 'Войти';
+    submitBtn.textContent = on ? t('auth.login.submitting') : t('auth.login.submit');
   }
 }

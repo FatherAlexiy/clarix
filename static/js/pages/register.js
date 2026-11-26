@@ -1,8 +1,10 @@
 import { auth } from '../auth.js';
-import { router } from '../router.js';
+import { router } from '../spa-router.js';
 import { icon } from '../components/icons.js';
+import { t, setPageTitle } from '../i18n/index.js';
 
 export function renderRegisterPage() {
+  setPageTitle(t('auth.register.title'));
   document.getElementById('app').innerHTML = `
     <div class="auth-shell">
       <header class="auth-header">
@@ -15,31 +17,31 @@ export function renderRegisterPage() {
       <main class="auth-main">
         <div class="auth-card card">
           <div class="auth-card-body">
-            <h1 class="auth-card-title">Регистрация</h1>
-            <p class="auth-card-subtitle">Создайте новый аккаунт</p>
+            <h1 class="auth-card-title">${t('auth.register.title')}</h1>
+            <p class="auth-card-subtitle">${t('auth.register.subtitle')}</p>
 
             <form id="reg-form" class="auth-form" novalidate>
-              <div id="form-error" class="alert alert-error hidden"></div>
+              <div id="form-error" class="alert alert-error hidden" role="alert" aria-live="assertive"></div>
 
               <div class="form-group">
-                <label class="form-label" for="email">Email</label>
+                <label class="form-label" for="email">${t('common.email_label')}</label>
                 <input
                   id="email"
                   type="email"
                   class="form-input"
-                  placeholder="you@example.com"
+                  placeholder="${t('common.email_placeholder')}"
                   autocomplete="email"
                   required
                 >
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="password">Пароль</label>
+                <label class="form-label" for="password">${t('common.password_label')}</label>
                 <input
                   id="password"
                   type="password"
                   class="form-input"
-                  placeholder="Минимум 8 символов"
+                  placeholder="${t('common.password_min_placeholder')}"
                   autocomplete="new-password"
                   required
                   minlength="8"
@@ -47,24 +49,24 @@ export function renderRegisterPage() {
               </div>
 
               <div class="form-group">
-                <label class="form-label" for="confirm">Подтвердите пароль</label>
+                <label class="form-label" for="confirm">${t('auth.register.confirm_label')}</label>
                 <input
                   id="confirm"
                   type="password"
                   class="form-input"
-                  placeholder="Повторите пароль"
+                  placeholder="${t('auth.register.confirm_placeholder')}"
                   autocomplete="new-password"
                   required
                 >
               </div>
 
               <button type="submit" class="btn btn-primary btn-lg w-full" id="submit-btn">
-                Создать аккаунт
+                ${t('auth.register.submit')}
               </button>
             </form>
 
             <div class="auth-footer">
-              Уже есть аккаунт? <a href="/login">Войти</a>
+              ${t('auth.register.has_account')} <a href="/login">${t('auth.register.to_login')}</a>
             </div>
           </div>
         </div>
@@ -79,13 +81,13 @@ export function renderRegisterPage() {
   form.addEventListener('submit', async e => {
     e.preventDefault();
 
-    const email    = document.getElementById('email').value.trim();
+    const email    = document.getElementById('email').value.trim().toLowerCase();
     const password = document.getElementById('password').value;
     const confirm  = document.getElementById('confirm').value;
 
-    if (!email || !password || !confirm) { showError('Заполните все поля'); return; }
-    if (password.length < 8)             { showError('Пароль должен быть не менее 8 символов'); return; }
-    if (password !== confirm)            { showError('Пароли не совпадают'); return; }
+    if (!email || !password || !confirm) { showError(t('common.fill_all_fields')); return; }
+    if (password.length < 8)             { showError(t('auth.register.password_too_short')); return; }
+    if (password !== confirm)            { showError(t('auth.register.mismatch')); return; }
 
     setLoading(true);
     errorEl.classList.add('hidden');
@@ -94,7 +96,7 @@ export function renderRegisterPage() {
       await auth.register(email, password);
       router.navigate('/notes');
     } catch (err) {
-      showError(err.message || 'Ошибка регистрации');
+      showError(err.message || t('auth.register.failed'));
       setLoading(false);
     }
   });
@@ -106,6 +108,6 @@ export function renderRegisterPage() {
 
   function setLoading(on) {
     submitBtn.disabled = on;
-    submitBtn.textContent = on ? 'Создание...' : 'Создать аккаунт';
+    submitBtn.textContent = on ? t('auth.register.submitting') : t('auth.register.submit');
   }
 }

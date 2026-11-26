@@ -7,12 +7,119 @@ on:
     branches: [main]
 
 jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scanning (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lint (ruff)
+        run: |
+          pip install ruff
+          ruff check
+          ruff format --check .
+
+  lint-frontend:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Lint JS (eslint)
+        run: |
+          npm ci
+          npm run lint
+
+      - name: Unit tests (node:test)
+        run: npm test
+
+  audit:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Scan Python dependencies (pip-audit)
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt --skip-editable
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Scan JS dependencies (npm audit)
+        run: |
+          npm ci
+          npm audit --audit-level=high
+
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: python, javascript
+
+      - name: Set up Python 3.12 (для анализа зависимостей)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - uses: github/codeql-action/analyze@v3
+
+  docker-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t clarix:${{ github.sha }} .
+
   test:
     runs-on: ubuntu-latest
 
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:0.8.7-pg16-trixie
         env:
           POSTGRES_DB: clarix_test
           POSTGRES_USER: postgres
@@ -60,6 +167,11 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Django checks (config + миграции)
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+
       - name: Run tests
         env:
           SECRET_KEY: ci-secret-key-not-for-production-use-only
@@ -70,4 +182,53 @@ jobs:
           CORS_ALLOWED_ORIGINS: http://localhost:3000
           GROQ_API_KEY: gsk_fake_key_for_ci_testing_only
           GROQ_MODEL: llama-3.3-70b-versatile
-        run: pytest --cov=. --cov-report=xml --cov-report=term-missing -v
+        run: pytest --cov=. --cov-fail-under=85 --cov-report=xml --cov-report=term-missing -v
+
+  e2e:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create .env for compose stack
+        run: |
+          cat > .env <<'EOF'
+          SECRET_KEY=e2e-secret-key-not-for-production-use
+          DEBUG=True
+          LANGUAGE_CODE=ru
+          ALLOWED_HOSTS=localhost,127.0.0.1
+          CORS_ALLOWED_ORIGINS=http://localhost:8000
+          REDIS_URL=redis://redis:6379/0
+          GROQ_API_KEY=gsk_fake_key_for_e2e_only
+          FRONTEND_URL=http://localhost:8000
+          POSTGRES_DB=clarix
+          POSTGRES_USER=postgres
+          POSTGRES_PASSWORD=postgres
+          EOF
+
+      - name: Start compose stack
+        run: docker compose up -d --build web
+
+      - name: Wait for web health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8000/api/health/ > /dev/null; then exit 0; fi
+            sleep 5
+          done
+          docker compose logs web migrate
+          exit 1
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run Playwright E2E
+        run: |
+          npm ci
+          npx playwright install chromium --with-deps
+          npm run test:e2e
+
+      - name: Stop stack
+        if: always()
+        run: docker compose down -v

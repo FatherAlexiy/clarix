@@ -15,4 +15,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+ENTRYPOINT ["./entrypoint.sh"]
+CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "config.asgi:application"]
+
+RUN useradd --system --user-group --no-create-home app \
+    && mkdir -p /app/staticfiles \
+    && chown -R app:app /app/staticfiles
+USER app
+
 EXPOSE 8000

@@ -22,6 +22,10 @@ class Auth {
   isAuthenticated() { return !!this.user; }
   getUser()         { return this.user; }
 
+  updateUser(partial) {
+    if (this.user) this.user = { ...this.user, ...partial };
+  }
+
   async login(email, password) {
     this.user = await api.login(email, password);
     this._notify();
@@ -47,5 +51,3 @@ class Auth {
 }
 
 export const auth = new Auth();
-
-window._auth = auth;

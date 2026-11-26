@@ -1,52 +1,57 @@
 import { api } from '../api.js';
-import { router } from '../router.js';
+import { router } from '../spa-router.js';
 import { renderShell, initShell } from '../components/shell.js';
 import { toast } from '../components/toast.js';
 import { icon } from '../components/icons.js';
-import { escapeHtml } from '../utils.js';
+import { t, setPageTitle } from '../i18n/index.js';
+import { createNoteEditor } from '../tiptap-editor.js';
+
+let _editor = null;
 
 export function renderNoteCreatePage() {
+  setPageTitle(t('note.form.create_title'));
+  if (_editor) { _editor.destroy(); _editor = null; }
+
   document.getElementById('app').innerHTML = renderShell({
+    showTagTreeHint: false,
     mainHTML: `
       <div class="page-inner">
         <div class="note-form-header">
           <a href="/notes" class="btn btn-ghost btn-sm">
-            ${icon('back')} Назад
+            ${icon('back')} ${t('common.back')}
           </a>
-          <h2>Новая заметка</h2>
+          <h2>${t('note.form.create_title')}</h2>
         </div>
 
         <form id="note-form" class="note-form" novalidate>
-          <div id="form-error" class="alert alert-error hidden"></div>
+          <div id="form-error" class="alert alert-error hidden" role="alert" aria-live="assertive"></div>
 
           <div class="form-group">
-            <label class="form-label" for="title">Заголовок</label>
+            <label class="form-label" for="title">${t('note.form.title_label')}</label>
             <input
               id="title"
               type="text"
               class="form-input"
-              placeholder="Название заметки"
+              placeholder="${t('note.form.title_placeholder')}"
               autofocus
               required
             >
           </div>
 
           <div class="form-group">
-            <label class="form-label" for="content">Содержание</label>
-            <textarea
-              id="content"
-              class="form-textarea"
-              placeholder="Начните писать..."
-              style="min-height: 340px;"
-              required
-            ></textarea>
+            <label class="form-label">${t('note.form.content_label')}</label>
+            <div class="tiptap-wrapper" id="tiptap-wrapper">
+              <div class="tiptap-toolbar" role="toolbar" aria-label="${t('note.form.content_label')}"></div>
+              <div class="tiptap-mount"></div>
+            </div>
+            <div class="tiptap-counter" id="tiptap-counter" aria-live="polite">${t('common.char_count', { count: 0 })}</div>
           </div>
 
           <div class="note-form-actions">
             <button type="submit" class="btn btn-primary" id="submit-btn">
-              ${icon('plus')} Создать заметку
+              ${icon('plus')} ${t('note.form.create')}
             </button>
-            <a href="/notes" class="btn btn-secondary">Отмена</a>
+            <a href="/notes" class="btn btn-secondary">${t('common.cancel')}</a>
           </div>
         </form>
       </div>
@@ -54,6 +59,12 @@ export function renderNoteCreatePage() {
   });
 
   initShell();
+
+  _editor = createNoteEditor(
+    document.getElementById('tiptap-wrapper'),
+    document.getElementById('tiptap-counter'),
+    ''
+  );
 
   const form      = document.getElementById('note-form');
   const errorEl   = document.getElementById('form-error');
@@ -63,20 +74,20 @@ export function renderNoteCreatePage() {
     e.preventDefault();
 
     const title   = document.getElementById('title').value.trim();
-    const content = document.getElementById('content').value.trim();
+    const content = _editor.getHTML();
 
-    if (!title)   { showError('Введите заголовок'); return; }
-    if (!content) { showError('Напишите содержание заметки'); return; }
+    if (!title)          { showError(t('note.form.title_required')); return; }
+    if (_editor.isEmpty) { showError(t('note.form.content_required_create')); return; }
 
     setLoading(true);
     errorEl.classList.add('hidden');
 
     try {
       const note = await api.createNote(title, content);
-      toast.success('Заметка создана');
-      router.navigate(`/notes/${note.id}`);
+      toast.success(t('note.form.created'));
+      router.replace(`/notes/${note.id}`);
     } catch (err) {
-      showError(err.message || 'Ошибка создания');
+      showError(err.message || t('note.form.create_failed'));
       setLoading(false);
     }
   });
@@ -89,7 +100,7 @@ export function renderNoteCreatePage() {
   function setLoading(on) {
     submitBtn.disabled = on;
     submitBtn.innerHTML = on
-      ? 'Создание...'
-      : `${icon('plus')} Создать заметку`;
+      ? t('note.form.creating')
+      : `${icon('plus')} ${t('note.form.create')}`;
   }
 }

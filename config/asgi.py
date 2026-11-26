@@ -7,12 +7,13 @@ from django.core.asgi import get_asgi_application
 django_asgi_app = get_asgi_application()
 
 from channels.routing import ProtocolTypeRouter, URLRouter
-from apps.notes.middleware import JWTAuthMiddleware
-from apps.notes import routing
 
-application = ProtocolTypeRouter({
-    'http': django_asgi_app,
-    'websocket': JWTAuthMiddleware(
-        URLRouter(routing.websocket_urlpatterns)
-    ),
-})
+from apps.notes import routing
+from apps.notes.middleware import JWTAuthMiddleware
+
+application = ProtocolTypeRouter(
+    {
+        'http': django_asgi_app,
+        'websocket': JWTAuthMiddleware(URLRouter(routing.websocket_urlpatterns)),
+    }
+)

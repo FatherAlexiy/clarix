@@ -1,0 +1,85 @@
+# Clarix runtime configuration
+
+rate_limits:
+  # rate: окно лимита в формате django-ratelimit (N/s, N/m, N/h)
+  # retry_after: сколько секунд клиенту ждать перед повтором (и значение HTTP-заголовка Retry-After)
+  register:
+    rate: "5/h"
+    message: "Слишком много попыток регистрации. Попробуйте через час."
+    retry_after: 3600
+  login:
+    rate: "10/15m"
+    message: "Слишком много попыток входа. Попробуйте через 15 минут."
+    retry_after: 900
+  password_reset:
+    rate: "3/h"
+    message: "Слишком много запросов сброса пароля. Попробуйте через час."
+    retry_after: 3600
+  password_reset_confirm:
+    rate: "5/h"
+    message: "Слишком много попыток сброса пароля. Попробуйте через час."
+    retry_after: 3600
+  change_password:
+    rate: "5/h"
+    message: "Слишком много попыток смены пароля. Попробуйте через час."
+    retry_after: 3600
+  note_create:
+    rate: "60/h"
+    message: "Слишком много запросов на создание заметок. Попробуйте через час."
+    retry_after: 3600
+  note_search:
+    rate: "30/m"
+    message: "Слишком много запросов поиска. Попробуйте через минуту."
+    retry_after: 60
+  # Безлимитный скрейп публичных заметок — лимит по IP
+  public_note:
+    rate: "30/m"
+    message: "Слишком много запросов. Попробуйте через минуту."
+    retry_after: 60
+  # Перебор uid/token на validate-token
+  password_reset_validate:
+    rate: "10/m"
+    message: "Слишком много попыток проверки ссылки. Попробуйте через минуту."
+    retry_after: 60
+  # Эндпоинт рефреша
+  auth_refresh:
+    rate: "30/m"
+    message: "Слишком много запросов. Попробуйте через минуту."
+    retry_after: 60
+  # Вкладка «Лимиты» (GET /api/auth/usage/)
+  usage:
+    rate: "30/m"
+    message: "Слишком много запросов. Попробуйте через минуту."
+    retry_after: 60
+  # Подтверждение смены email
+  email_confirm:
+    rate: "10/h"
+    message: "Слишком много попыток подтверждения email. Попробуйте через час."
+    retry_after: 3600
+  # Вход в /admin/
+  admin_login:
+    rate: "10/15m"
+    message: "Слишком много попыток входа. Попробуйте через 15 минут."
+    retry_after: 900
+  # handler429 для запросов вне перечисленных групп
+  default:
+    message: "Слишком много запросов. Попробуйте позже."
+    retry_after: 60
+
+vector_search:
+  # Семантический поиск /api/notes/search/
+  top_k: 10                  # максимум результатов в выдаче
+  max_cosine_distance: 0.85  # порог релевантности: cos-дистанция <= значения
+                             # (0 = идентичные тексты, 2 = противоположные);
+                             # всё, что дальше, отсекается как нерелевантное
+  ef_search: 100             # точность HNSW-поиска (выше — точнее, но медленнее)
+  embed_timeout: 10          # сек. ожидания эмбеддинга запроса от Celery-воркера
+  candidates: 50             # размер каждой ветки (FTS/вектор) до RRF-слияния
+  rrf_k: 60                  # константа Reciprocal Rank Fusion
+  worker_ping_timeout: 1.5   # сек. ожидания ping воркера перед векторной веткой
+
+fts:
+  # Полнотекстовый поиск: конфигурация tsvector.
+  # 'russian' — стемминг русских словоформ
+  # латиница индексируется без стемминга
+  config: "russian"

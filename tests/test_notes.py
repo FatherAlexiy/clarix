@@ -7,8 +7,10 @@
 
 Celery-задачи мокируются через @patch чтобы не обращаться к Groq API.
 """
-import pytest
+
 from unittest.mock import patch
+
+import pytest
 
 from tests.factories import NoteFactory
 
@@ -28,29 +30,22 @@ def note_unarchive(pk):
 
 
 def mock_ai_tasks(fn):
-    fn = patch('apps.notes.views.generate_embedding')(fn)
-    fn = patch('apps.notes.views.generate_tags')(fn)
-    fn = patch('apps.notes.views.generate_summary')(fn)
-    return fn
+    return patch('apps.notes.views._queue_ai_pipeline')(fn)
 
 
 # ─── Создание заметки ─────────────────────────────────────────────────────────
 
+
 @pytest.mark.django_db
 @mock_ai_tasks
-def test_create_note_authenticated_returns_201(
-    mock_embedding, mock_tags, mock_summary, auth_client
-):
-    """Создание заметки авторизованным пользователем - 201, задачи запущены."""
+def test_create_note_authenticated_returns_201(mock_pipeline, auth_client):
+    """Создание заметки авторизованным пользователем - 201, пайплайн запущен."""
     payload = {'title': 'Тестовая заметка', 'content': 'Содержимое заметки для теста.'}
     response = auth_client.post(NOTES_LIST, payload)
 
     assert response.status_code == 201
     assert response.data['title'] == payload['title']
-    # Celery-задачи должны быть вызваны ровно по одному разу
-    mock_summary.delay.assert_called_once()
-    mock_tags.delay.assert_called_once()
-    mock_embedding.delay.assert_called_once()
+    mock_pipeline.assert_called_once()
 
 
 @pytest.mark.django_db
@@ -62,6 +57,7 @@ def test_create_note_unauthenticated_returns_401(api_client):
 
 # ─── Список заметок ───────────────────────────────────────────────────────────
 
+
 @pytest.mark.django_db
 def test_list_notes_returns_only_own_notes(auth_client, user, other_user):
     """
@@ -70,7 +66,7 @@ def test_list_notes_returns_only_own_notes(auth_client, user, other_user):
     """
     NoteFactory(user=user)
     NoteFactory(user=user)
-    NoteFactory(user=other_user)   # чужая - не должна попасть в ответ
+    NoteFactory(user=other_user)  # чужая - не должна попасть в ответ
 
     response = auth_client.get(NOTES_LIST)
 
@@ -80,6 +76,7 @@ def test_list_notes_returns_only_own_notes(auth_client, user, other_user):
 
 
 # ─── Получение чужой заметки ──────────────────────────────────────────────────
+
 
 @pytest.mark.django_db
 def test_retrieve_other_user_note_returns_404(auth_client, other_user):
@@ -93,28 +90,29 @@ def test_retrieve_other_user_note_returns_404(auth_client, other_user):
 
 # ─── Обновление заметки ───────────────────────────────────────────────────────
 
+
 @pytest.mark.django_db
 @mock_ai_tasks
-def test_update_own_note_returns_200(
-    mock_embedding, mock_tags, mock_summary, auth_client, user
-):
-    """PATCH своей заметки с новым содержимым - 200, данные обновлены, задачи перезапущены."""
+def test_update_own_note_returns_200(mock_pipeline, auth_client, user):
+    """PATCH своей заметки с новым содержимым - 200, данные обновлены, пайплайн перезапущен."""
     note = NoteFactory(user=user, content='Старое содержимое')
 
-    response = auth_client.patch(note_detail(note.id), {
-        'title':   'Новый заголовок',
-        'content': 'Новое содержимое, которое отличается от старого.',
-    })
+    response = auth_client.patch(
+        note_detail(note.id),
+        {
+            'title': 'Новый заголовок',
+            'content': 'Новое содержимое, которое отличается от старого.',
+        },
+    )
 
     assert response.status_code == 200
     assert response.data['title'] == 'Новый заголовок'
-    # Содержимое изменилось - AI-задачи перезапускаются
-    mock_summary.delay.assert_called_once()
-    mock_tags.delay.assert_called_once()
-    mock_embedding.delay.assert_called_once()
+    # Содержимое изменилось — пайплайн должен быть вызван ровно один раз
+    mock_pipeline.assert_called_once()
 
 
 # ─── Удаление заметки ─────────────────────────────────────────────────────────
+
 
 @pytest.mark.django_db
 def test_delete_own_note_returns_204(auth_client, user):
@@ -125,12 +123,12 @@ def test_delete_own_note_returns_204(auth_client, user):
 
     assert response.status_code == 204
 
-    # Повторный GET должен вернуть 404
     response2 = auth_client.get(note_detail(note.id))
     assert response2.status_code == 404
 
 
 # ─── Архивирование ────────────────────────────────────────────────────────────
+
 
 @pytest.mark.django_db
 def test_archive_note_returns_200_and_is_archived_true(auth_client, user):
@@ -150,7 +148,7 @@ def test_archived_note_excluded_from_default_list(auth_client, user):
     Архивная заметка не появляется в основном списке GET /api/notes/.
     В основном списке - только неархивные.
     """
-    NoteFactory(user=user, is_archived=True)   # архивная — не должна попасть
+    NoteFactory(user=user, is_archived=True)  # архивная — не должна попасть
     NoteFactory(user=user, is_archived=False)  # обычная — должна попасть
 
     response = auth_client.get(NOTES_LIST)
@@ -162,6 +160,7 @@ def test_archived_note_excluded_from_default_list(auth_client, user):
 
 
 # ─── Восстановление из архива ─────────────────────────────────────────────────
+
 
 @pytest.mark.django_db
 def test_unarchive_note_returns_200_and_is_archived_false(auth_client, user):

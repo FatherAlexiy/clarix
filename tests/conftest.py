@@ -1,11 +1,59 @@
+import warnings
+
 import pytest
+from django.core.cache import cache
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from tests.factories import UserFactory, NoteFactory
+from tests.factories import NoteFactory, UserFactory
+
+
+@pytest.fixture(scope='session', autouse=True)
+def _sweep_leaked_db_connections(django_db_setup):
+    """Зависит от django_db_setup: финализер сработает ДО удаления тестовой БД.
+
+    database_sync_to_async в asgiref 3.13 исполняет синхронный код в потоке-исполнителе:
+    его DatabaseWrapper переживает asyncio.run, оставляя открытый коннект к test_clarix,
+    и pytest-django не может сделать DROP DATABASE («database is being accessed by other users»).
+    """
+    yield
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        _sweep_db_connections()
+
+
+def _sweep_db_connections():
+    import gc
+    from contextlib import suppress
+
+    from django.db.backends.base.base import BaseDatabaseWrapper
+
+    gc.collect()
+    for obj in gc.get_objects():
+        if isinstance(obj, BaseDatabaseWrapper):
+            raw = getattr(obj, 'connection', None)
+            if raw is not None:
+                try:
+                    obj.close()
+                except Exception:
+                    with suppress(Exception):
+                        raw.close()
+
+
+@pytest.fixture(autouse=True)
+def locmem_cache(settings):
+    """Заменяем Redis-кэш на in-memory для всех тестов и сбрасываем счётчики rate limit."""
+    settings.CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'test-cache',
+        }
+    }
+    cache.clear()
 
 
 # ─── HTTP clients ─────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def api_client():
@@ -33,6 +81,7 @@ def other_auth_client(other_user):
 
 # ─── Users ────────────────────────────────────────────────────────────────────
 
+
 @pytest.fixture
 def user(db):
     """Обычный аутентифицированный пользователь."""
@@ -46,6 +95,7 @@ def other_user(db):
 
 
 # ─── Notes ────────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def note(user):
