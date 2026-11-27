@@ -117,6 +117,16 @@ jobs:
   test:
     runs-on: ubuntu-latest
 
+    env:
+      SECRET_KEY: ci-secret-key-not-for-production-use-only
+      DEBUG: "False"
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/clarix_test
+      REDIS_URL: redis://localhost:6379/0
+      ALLOWED_HOSTS: localhost,127.0.0.1
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+      GROQ_API_KEY: gsk_fake_key_for_ci_testing_only
+      GROQ_MODEL: llama-3.3-70b-versatile
+
     services:
       postgres:
         image: pgvector/pgvector:0.8.7-pg16-trixie
@@ -173,15 +183,6 @@ jobs:
           python manage.py makemigrations --check --dry-run
 
       - name: Run tests
-        env:
-          SECRET_KEY: ci-secret-key-not-for-production-use-only
-          DEBUG: "False"
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/clarix_test
-          REDIS_URL: redis://localhost:6379/0
-          ALLOWED_HOSTS: localhost,127.0.0.1
-          CORS_ALLOWED_ORIGINS: http://localhost:3000
-          GROQ_API_KEY: gsk_fake_key_for_ci_testing_only
-          GROQ_MODEL: llama-3.3-70b-versatile
         run: pytest --cov=. --cov-fail-under=85 --cov-report=xml --cov-report=term-missing -v
 
   e2e:
