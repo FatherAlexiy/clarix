@@ -5,9 +5,10 @@ import { renderLoader } from '../components/loader.js';
 import { toast } from '../components/toast.js';
 import { icon } from '../components/icons.js';
 import { t, setLocale, getLocale, setPageTitle } from '../i18n/index.js';
-import { applyUiPreferences } from '../utils.js';
+import { applyUiPreferences, escapeAttr } from '../utils.js';
 
 let _activeTab = sessionStorage.getItem('clarix_settings_tab') || 'profile';
+let _profileDraft = null;
 
 export function renderSettingsPage() {
   setPageTitle(t('settings.title'));
@@ -54,6 +55,7 @@ function _renderTab(tab, prefs) {
 
 function _renderProfile(content) {
   const user = auth.getUser();
+  const draft = _profileDraft && _profileDraft.uid === user?.id ? _profileDraft : null;
   content.innerHTML = `
     <div class="card settings-card">
       <div class="settings-card-header">
@@ -66,7 +68,7 @@ function _renderProfile(content) {
 
       <form id="profile-form" class="auth-form" novalidate style="margin-top:1.25rem">
         <div id="profile-error" class="alert alert-error hidden" role="alert" aria-live="assertive"></div>
-        <div id="profile-pending" class="alert alert-info hidden" role="status"></div>
+        ${user?.pending_email ? '<div id="profile-pending" class="alert alert-info" role="status"></div>' : ''}
 
         <div class="form-group">
           <label class="form-label" for="profile-email">${t('common.email_label')}</label>
@@ -74,7 +76,7 @@ function _renderProfile(content) {
             id="profile-email"
             type="email"
             class="form-input"
-            value="${user?.email ?? ''}"
+            value="${escapeAttr(draft?.email ?? user?.email ?? '')}"
             autocomplete="email"
             required
           >
@@ -87,7 +89,7 @@ function _renderProfile(content) {
             id="profile-name"
             type="text"
             class="form-input"
-            value="${user?.username ?? ''}"
+            value="${escapeAttr(draft?.username ?? user?.username ?? '')}"
             autocomplete="name"
           >
         </div>
@@ -107,10 +109,18 @@ function _renderProfile(content) {
   const errorEl     = document.getElementById('profile-error');
   const pendingEl   = document.getElementById('profile-pending');
   const submitBtn   = document.getElementById('profile-submit');
+  const emailInput  = document.getElementById('profile-email');
+  const nameInput   = document.getElementById('profile-name');
+
+  const rememberDraft = () => {
+    if (!user) return;
+    _profileDraft = { uid: user.id, email: emailInput.value, username: nameInput.value };
+  };
+  emailInput.addEventListener('input', rememberDraft);
+  nameInput.addEventListener('input', rememberDraft);
 
   if (user?.pending_email) {
     pendingEl.textContent = t('settings.pending_email_sent', { email: user.pending_email });
-    pendingEl.classList.remove('hidden');
     const cancelWrap = document.createElement('div');
     cancelWrap.style.cssText = 'text-align:center;margin-top:0.875rem';
     const cancelBtn = document.createElement('button');
@@ -123,6 +133,7 @@ function _renderProfile(content) {
       try {
         await api.cancelPendingEmail();
         auth.updateUser({ pending_email: null });
+        _profileDraft = null;
         toast.success(t('settings.pending_email_cancelled'));
         renderSettingsPage();
       } catch (err) {
@@ -146,6 +157,7 @@ function _renderProfile(content) {
     submitBtn.textContent = t('settings.submitting');
     try {
       const updated = await api.updateProfile({ email, username });
+      _profileDraft = null;
       auth.updateUser(updated);
       if (updated.pending_email) {
         toast.info(t('settings.email_confirm_sent', { email: updated.pending_email }));

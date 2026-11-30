@@ -19,10 +19,15 @@ test('смена email: письмо с подтверждением обнов�
   await expect(page.locator('#profile-pending')).toContainText(newEmail);
 
   // При недоступном брокере письмо уходит синхронно — читаем логи web-контейнера
-  const logText = execSync('docker compose logs web --tail 400 2>/dev/null', {
-    encoding: 'utf8',
-    timeout: 60_000,
-  });
+  let logText = '';
+  try {
+    logText = execSync('docker compose logs web --tail 400 2>/dev/null', {
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+  } catch {
+    logText = '';
+  }
   const confirmUrl = extractConfirmUrl(logText);
   test.skip(confirmUrl === null, 'не удалось прочитать консольное письмо из логов web');
   expect(confirmUrl).toContain('/confirm-email?');

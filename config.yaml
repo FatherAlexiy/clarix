@@ -4,7 +4,7 @@ rate_limits:
   # rate: окно лимита в формате django-ratelimit (N/s, N/m, N/h)
   # retry_after: сколько секунд клиенту ждать перед повтором (и значение HTTP-заголовка Retry-After)
   register:
-    rate: "5/h"
+    rate: "20/h"
     message: "Слишком много попыток регистрации. Попробуйте через час."
     retry_after: 3600
   login:

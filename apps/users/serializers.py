@@ -97,10 +97,7 @@ class UserSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
     def validate_username(self, value):
-        username = (value or '').strip()
-        if not username:
-            raise serializers.ValidationError('Имя не может быть пустым.')
-        return username
+        return (value or '').strip()
 
 
 class ChangePasswordSerializer(serializers.Serializer):

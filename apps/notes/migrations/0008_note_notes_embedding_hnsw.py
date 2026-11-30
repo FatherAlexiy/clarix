@@ -12,7 +12,9 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunSQL('CREATE EXTENSION IF NOT EXISTS vector;', reverse_sql=migrations.RunSQL.noop),
+        migrations.RunSQL(
+            'CREATE EXTENSION IF NOT EXISTS vector;', reverse_sql=migrations.RunSQL.noop
+        ),
         migrations.AddIndex(
             model_name='note',
             index=pgvector.django.indexes.HnswIndex(

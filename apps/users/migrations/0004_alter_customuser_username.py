@@ -1,6 +1,5 @@
 from django.db import migrations, models
 
-
 _DROP_CONSTRAINT_SQL = """
 SELECT conname FROM pg_constraint
 WHERE conrelid = 'users_customuser'::regclass AND contype = 'u'

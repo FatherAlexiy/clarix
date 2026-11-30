@@ -225,10 +225,10 @@ def test_cancel_pending_email_without_pending_rejected(auth_client, user):
     assert response.status_code == 400
 
 
-def test_username_cannot_be_empty(auth_client, user):
-    """Осознанное поведение: имя пользователя не может быть пустой строкой."""
+def test_username_optional_blank_saved_as_empty(auth_client, user):
+    """Имя опционально: профиль без имени (пустая строка) сохраняется успешно."""
     response = auth_client.patch(ME, {'username': '   '}, format='json')
 
-    assert response.status_code == 400
+    assert response.status_code == 200
     user.refresh_from_db()
-    assert user.username != '   '
+    assert user.username == ''
