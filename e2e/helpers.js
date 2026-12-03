@@ -8,11 +8,12 @@ export { expect };
 
 function _tokenPair(email) {
   const py = [
+    'from django.db.models import Q',
     'from django.contrib.auth import get_user_model',
     'from django.contrib.auth.tokens import default_token_generator as gen',
     'from django.utils.encoding import force_bytes',
     'from django.utils.http import urlsafe_base64_encode',
-    `u = get_user_model().objects.get(email__iexact='${email}')`,
+    `u = get_user_model().objects.get(Q(email__iexact='${email}') | Q(pending_email__iexact='${email}'))`,
     'print(urlsafe_base64_encode(force_bytes(u.pk)), gen.make_token(u))',
   ].join('; ');
   const out = execSync(
