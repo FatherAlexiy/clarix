@@ -1,12 +1,6 @@
-import { execSync } from 'node:child_process';
-import { expect, test, registerViaUi } from './helpers.js';
+import { expect, test, registerViaUi, confirmEmailPath } from './helpers.js';
 
-// E2E: подтверждение смены email через консольную почту (DEBUG=True → письма в stdout web).
-
-function extractConfirmUrl(logText) {
-  const matches = logText.match(/https?:\/\/\S*\/confirm-email\?uid=[^&\s"<]+&token=[^&\s"<]+/g);
-  return matches ? matches[matches.length - 1] : null;
-}
+// E2E: подтверждение смены email по ссылке из письма (токен пересобирается в web-контейнере).
 
 test('смена email: письмо с подтверждением обновляет email', async ({ page }) => {
   await registerViaUi(page);
@@ -18,21 +12,7 @@ test('смена email: письмо с подтверждением обнов�
   // В настройках появляется плашка об ожидающем подтверждении
   await expect(page.locator('#profile-pending')).toContainText(newEmail);
 
-  // При недоступном брокере письмо уходит синхронно — читаем логи web-контейнера
-  let logText = '';
-  try {
-    logText = execSync('docker compose logs web --tail 400 2>/dev/null', {
-      encoding: 'utf8',
-      timeout: 60_000,
-    });
-  } catch {
-    logText = '';
-  }
-  const confirmUrl = extractConfirmUrl(logText);
-  test.skip(confirmUrl === null, 'не удалось прочитать консольное письмо из логов web');
-  expect(confirmUrl).toContain('/confirm-email?');
-
-  await page.goto(confirmUrl);
+  await page.goto(confirmEmailPath(newEmail));
   // Страница подтверждения: email обновлён
   await expect(page.locator('body')).toContainText(newEmail, { timeout: 15_000 });
 

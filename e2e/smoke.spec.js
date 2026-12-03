@@ -7,7 +7,7 @@ import { registerViaUi } from './helpers.js';
 // AI-пайплайн при фейковом ключе Groq завершится ошибкой — smoke этого не проверяет.
 
 test('регистрация → подтвердить email → создать заметку → публичная ссылка → удаление', async ({ page }) => {
-  const { email, password } = await registerViaUi(page);
+  await registerViaUi(page);
   const title = `E2E заметка ${Date.now()}`;
 
   // Создание заметки (Tiptap)

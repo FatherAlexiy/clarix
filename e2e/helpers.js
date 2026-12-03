@@ -6,11 +6,31 @@ import { expect, test as base } from '@playwright/test';
 export const test = base;
 export { expect };
 
-function _extractVerifyLink() {
-  const logs = execSync('docker compose logs web --since 5m', { encoding: 'utf8' });
-  const matches = logs.match(/https?:\/\/[^\s"']*\/verify-email\?[^\s"']*/g);
-  if (!matches) throw new Error('verification link not found in docker logs');
-  return matches[matches.length - 1].replace(/&amp;/g, '&');
+function _tokenPair(email) {
+  const py = [
+    'from django.contrib.auth import get_user_model',
+    'from django.contrib.auth.tokens import default_token_generator as gen',
+    'from django.utils.encoding import force_bytes',
+    'from django.utils.http import urlsafe_base64_encode',
+    `u = get_user_model().objects.get(email__iexact='${email}')`,
+    'print(urlsafe_base64_encode(force_bytes(u.pk)), gen.make_token(u))',
+  ].join('; ');
+  const out = execSync(
+    `docker compose exec -T web python manage.py shell --no-imports -c "${py}"`,
+    {
+      encoding: 'utf8',
+      timeout: 60_000,
+    },
+  );
+  const lines = out.trim().split('\n');
+  const [uid, token] = lines[lines.length - 1].trim().split(/\s+/);
+  if (!uid || !token) throw new Error('failed to regenerate verification token in web container');
+  return { uid, token };
+}
+
+export function confirmEmailPath(email) {
+  const { uid, token } = _tokenPair(email);
+  return `/confirm-email?uid=${uid}&token=${token}`;
 }
 
 export async function registerViaUi(page) {
@@ -25,8 +45,8 @@ export async function registerViaUi(page) {
   await expect(page).toHaveURL(/\/register$/);
   await expect(page.locator('.auth-card-title')).toHaveText(/проверьте почту|check your inbox/i);
 
-  const verifyUrl = _extractVerifyLink();
-  await page.goto(verifyUrl.replace(/^https?:\/\/[^/]+/, ''));
+  const { uid, token } = _tokenPair(email);
+  await page.goto(`/verify-email?uid=${uid}&token=${token}`);
   await expect(page.locator('.auth-card-title')).toHaveText(/email подтверждён|email verified/i);
 
   await page.goto('/login');
