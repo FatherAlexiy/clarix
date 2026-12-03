@@ -49,6 +49,17 @@ def test_create_note_authenticated_returns_201(mock_pipeline, auth_client):
 
 
 @pytest.mark.django_db
+@mock_ai_tasks
+@patch('apps.notes.views._notify_note_created')
+def test_create_note_broadcasts_note_created(mock_notify_created, mock_pipeline, auth_client):
+    """Создание заметки шлёт WS-событие note_created — live-списки в других вкладках."""
+    response = auth_client.post(NOTES_LIST, {'title': 'WS', 'content': 'body'})
+
+    assert response.status_code == 201
+    mock_notify_created.assert_called_once()
+
+
+@pytest.mark.django_db
 def test_create_note_unauthenticated_returns_401(api_client):
     """Создание заметки без токена - 401."""
     response = api_client.post(NOTES_LIST, {'title': 'X', 'content': 'Y'})

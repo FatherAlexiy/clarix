@@ -11,7 +11,8 @@ from celery import shared_task
 from channels.layers import get_channel_layer
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Q
+from django.db.models import Case, F, Q, Value, When
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from groq import Groq
 
@@ -141,11 +142,16 @@ def _abort_if_expired(note) -> bool:
 
 
 def _mark_processing(note_id: str):
-    """Ставит PROCESSING и ai_started_at (однократно — staleness меряется от старта)."""
+    """Ставит PROCESSING и ai_started_at"""
     from .models import Note
 
-    Note.objects.filter(pk=note_id, ai_started_at__isnull=True).update(ai_started_at=timezone.now())
-    Note.objects.filter(pk=note_id).update(ai_status=Note.AIStatus.PROCESSING)
+    Note.objects.filter(pk=note_id).update(
+        ai_status=Note.AIStatus.PROCESSING,
+        ai_started_at=Case(
+            When(ai_started_at__isnull=True, then=timezone.now()),
+            default=F('ai_started_at'),
+        ),
+    )
 
 
 def _prompt_text(text: str) -> str:
@@ -273,7 +279,6 @@ def generate_summary(self, note_id: str):
             note.ai_status = Note.AIStatus.FAILED
             note.ai_error = err
             _notify_user(note)
-            _release_pipeline_lock(note_id)
             return
         raise self.retry(exc=exc) from exc
 
@@ -332,7 +337,6 @@ def generate_tags(self, note_id: str):
             note.ai_status = Note.AIStatus.FAILED
             note.ai_error = err
             _notify_user(note)
-            _release_pipeline_lock(note_id)
             return
         raise self.retry(exc=exc) from exc
 
@@ -408,9 +412,11 @@ def ai_pipeline_failed(note_id: str):
 
     if note.ai_error is None:
         note.ai_error = 'generic'
-        Note.objects.filter(pk=note_id, ai_error__isnull=True).update(ai_error=note.ai_error)
+    Note.objects.filter(pk=note_id).update(
+        ai_status=Note.AIStatus.FAILED,
+        ai_error=Coalesce('ai_error', Value(note.ai_error)),
+    )
     note.ai_status = Note.AIStatus.FAILED
-    Note.objects.filter(pk=note_id).update(ai_status=Note.AIStatus.FAILED)
 
     if note.embedding is None:
         try:

@@ -28,6 +28,11 @@ function _extractRateLimitError(data) {
   return retry ? `${base} ${retry}` : base;
 }
 
+function _csrfToken() {
+  const m = document.cookie.match(/(?:^|; )csrftoken=([^;]*)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
 // ─── API client ───────────────────────────────────────────────────────────────
 
 const NETWORK_RETRIES = 2;   // повторные попытки при сетевом сбое (только GET)
@@ -71,6 +76,9 @@ class ApiClient {
       headers: { 'Content-Type': 'application/json' },
     };
     if (body !== null && body !== undefined) opts.body = JSON.stringify(body);
+
+    const csrf = _csrfToken();
+    if (csrf && method !== 'GET') opts.headers['X-CSRFToken'] = csrf;
 
     let res;
     try {
@@ -137,7 +145,6 @@ class ApiClient {
 
   async register(email, password) {
     await this.post('/api/auth/register/', { email, password });
-    return this.login(email, password);
   }
 
   getMe() { return this.get('/api/auth/me/'); }
@@ -146,6 +153,8 @@ class ApiClient {
   getUsage() { return this.get('/api/auth/usage/'); }
   confirmEmail(uid, token) { return this.post('/api/auth/email/confirm/', { uid, token }); }
   cancelPendingEmail() { return this.post('/api/auth/email/cancel/', {}); }
+  verifyEmail(uid, token) { return this.post('/api/auth/verify-email/', { uid, token }); }
+  resendVerification(email) { return this.post('/api/auth/verify-email/resend/', { email }); }
 
   async logout() {
     try { await this.post('/api/auth/logout/', {}); } catch { /* ignore */ }

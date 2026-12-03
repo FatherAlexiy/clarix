@@ -16,6 +16,8 @@ def test_login_prunes_sessions_beyond_limit(api_client, user):
     """После 5 логинов в таблице не более 3 outstanding-токенов этого пользователя."""
     user.set_password('StrongPass123!')
     user.save()
+    api_client.cookies['csrftoken'] = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'
+    api_client.credentials(HTTP_X_CSRFTOKEN='A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6')
 
     for _ in range(5):
         response = api_client.post(LOGIN_URL, {'email': user.email, 'password': 'StrongPass123!'})
@@ -30,6 +32,8 @@ def test_prune_keeps_newest_tokens(api_client, user):
     """Вытесняются старейшие записи: самый свежий токен последнего логина остаётся."""
     user.set_password('StrongPass123!')
     user.save()
+    api_client.cookies['csrftoken'] = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'
+    api_client.credentials(HTTP_X_CSRFTOKEN='A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6')
 
     for _ in range(4):
         api_client.post(LOGIN_URL, {'email': user.email, 'password': 'StrongPass123!'})

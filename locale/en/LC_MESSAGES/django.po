@@ -78,3 +78,41 @@ msgstr "The link is valid for 1 hour."
 
 msgid "Если вы не запрашивали сброс — просто проигнорируйте это письмо."
 msgstr "If you did not request a reset, just ignore this email."
+
+# apps/users/views.py (подтверждение регистрации)
+msgid "Подтвердите email — мы отправили вам письмо со ссылкой."
+msgstr "Verify your email — we sent you a confirmation link."
+
+# apps/users/validators.py
+msgid "Пароль должен содержать буквы и цифры."
+msgstr "The password must contain letters and digits."
+
+msgid "Пароль должен содержать хотя бы одну букву и одну цифру."
+msgstr "The password must contain at least one letter and one digit."
+
+# apps/users/tasks.py (письмо-подтверждение регистрации)
+msgid "Подтверждение регистрации — Clarix"
+msgstr "Clarix registration confirmation"
+
+msgid ""
+"Вы зарегистрировались в Clarix.\n"
+"\n"
+"Подтвердите email по ссылке:\n"
+"\n"
+"{verify_url}\n"
+"\n"
+"Ссылка действительна 1 час. Если вы не регистрировались — проигнорируйте письмо."
+msgstr ""
+"You signed up for Clarix.\n"
+"\n"
+"Verify your email via this link:\n"
+"\n"
+"{verify_url}\n"
+"\n"
+"The link is valid for 1 hour. If you did not sign up, ignore this email."
+
+msgid "Нажмите кнопку, чтобы подтвердить email и войти:"
+msgstr "Click the button to verify your email and sign in:"
+
+msgid "Если вы не регистрировались — просто проигнорируйте это письмо."
+msgstr "If you did not sign up — simply ignore this email."

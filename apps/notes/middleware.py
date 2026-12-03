@@ -13,7 +13,10 @@ def _get_user(token_key: str):
     User = get_user_model()
     try:
         token = AccessToken(token_key)
-        return User.objects.filter(id=token['user_id'], is_active=True).first()
+        user = User.objects.filter(id=token['user_id'], is_active=True).first()
+        if user and int(token.get('tv', 0)) != user.token_version:
+            return None
+        return user
     except Exception:
         return None  # None = токен был, но невалидный (или пользователь неактивен)
 

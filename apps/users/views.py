@@ -5,14 +5,16 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core.cache import cache
+from django.db import IntegrityError
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.translation import gettext as _
+from drf_spectacular.utils import extend_schema
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.response import Response
 from rest_framework_simplejwt.exceptions import ExpiredTokenError, TokenError
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -21,8 +23,10 @@ from config.rate_limits import (
     check_auth_refresh_limit,
     check_change_password_limit,
     check_email_confirm_limit,
+    check_login_email_limit,
     check_login_limit,
     check_password_reset_confirm_limit,
+    check_password_reset_email_limit,
     check_password_reset_limit,
     check_password_reset_validate_limit,
     check_register_limit,
@@ -36,9 +40,10 @@ from .serializers import (
     PasswordResetRequestSerializer,
     PasswordResetValidateSerializer,
     RegisterSerializer,
+    TokenPairSerializer,
     UserSerializer,
 )
-from .tasks import send_email_change_email, send_password_reset_email
+from .tasks import send_email_change_email, send_password_reset_email, send_verification_email
 
 User = get_user_model()
 
@@ -49,6 +54,27 @@ def _blacklist_all_user_tokens(user):
     """Blacklist всех активных refresh-токенов пользователя."""
     for token in OutstandingToken.objects.filter(user=user):
         BlacklistedToken.objects.get_or_create(token=token)
+
+
+def _issue_refresh_token(user) -> RefreshToken:
+    refresh = RefreshToken.for_user(user)
+    refresh['tv'] = user.token_version
+    return refresh
+
+
+def _bump_token_version(user):
+    """Инвалидация выданных access-токенов по claim tv"""
+    user.token_version += 1
+    user.save(update_fields=['token_version'])
+
+
+def _enqueue_email(task, *args):
+    """Ставит письмо в очередь; при недоступном брокере — синхронный fallback."""
+    try:
+        task.delay(*args)
+    except Exception:
+        logger.warning('%s: broker unavailable, sending synchronously', task.name)
+        task.apply(args=list(args))
 
 
 def _prune_user_sessions(user):
@@ -68,15 +94,14 @@ def _email_token_cache_key(uid_b64: str, token: str) -> str:
     return f'email-change:used:{uid_b64}:{digest}'
 
 
-def _email_token_used(uid_b64: str, token: str) -> bool:
-    return cache.get(_email_token_cache_key(uid_b64, token)) == 1
-
-
-def _mark_email_token_used(uid_b64: str, token: str):
-    cache.set(
-        _email_token_cache_key(uid_b64, token),
-        1,
-        timeout=getattr(settings, 'PASSWORD_RESET_TIMEOUT', 3600),
+def _consume_email_token(uid_b64: str, token: str) -> bool:
+    """Атомарное одноразовое поглощение токена (cache.add = SET NX)."""
+    return bool(
+        cache.add(
+            _email_token_cache_key(uid_b64, token),
+            1,
+            timeout=getattr(settings, 'PASSWORD_RESET_TIMEOUT', 3600),
+        )
     )
 
 
@@ -116,15 +141,97 @@ class RegisterView(generics.CreateAPIView):
             return limited
         return super().post(request, *args, **kwargs)
 
+    def perform_create(self, serializer):
+        user = serializer.save()
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        token = default_token_generator.make_token(user)
+        verify_url = (
+            f'{getattr(settings, "FRONTEND_URL", "http://localhost:8000")}'
+            f'/verify-email?uid={uid}&token={token}'
+        )
+        _enqueue_email(send_verification_email, user.email, verify_url, settings.DEFAULT_FROM_EMAIL)
+
+
+class VerifyEmailView(generics.GenericAPIView):
+    """POST /api/auth/verify-email/ — подтверждение email по ссылке из письма."""
+
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = PasswordResetValidateSerializer
+
+    def post(self, request):
+        limited = check_email_confirm_limit(request)
+        if limited is not None:
+            return limited
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        _BAD = Response(
+            {'detail': _('Ссылка недействительна или истекла.')},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+        uid_b64 = serializer.validated_data['uid']
+        raw_token = serializer.validated_data['token']
+        try:
+            uid = force_str(urlsafe_base64_decode(uid_b64))
+            user = User.objects.get(pk=uid)
+        except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+            return _BAD
+
+        if not default_token_generator.check_token(user, raw_token):
+            return _BAD
+
+        if not _consume_email_token(uid_b64, raw_token):
+            return _BAD
+
+        User.objects.filter(pk=user.pk).update(email_verified=True)
+        return Response({'email': user.email})
+
+
+class VerifyEmailResendView(generics.GenericAPIView):
+    """POST /api/auth/verify-email/resend/ — повторная отправка письма-подтверждения."""
+
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = PasswordResetRequestSerializer
+
+    def post(self, request):
+        limited = check_email_confirm_limit(request)
+        if limited is not None:
+            return limited
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        email = serializer.validated_data['email']
+        user = User.objects.filter(email__iexact=email, email_verified=False).first()
+        if user:
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            verify_url = (
+                f'{getattr(settings, "FRONTEND_URL", "http://localhost:8000")}'
+                f'/verify-email?uid={uid}&token={token}'
+            )
+            _enqueue_email(
+                send_verification_email, user.email, verify_url, settings.DEFAULT_FROM_EMAIL
+            )
+        return Response(
+            {'detail': _('Если этот email зарегистрирован, вы получите письмо с инструкциями.')}
+        )
+
 
 class LoginView(generics.GenericAPIView):
     permission_classes = (permissions.AllowAny,)
 
+    @extend_schema(request=None, responses=None)
     def post(self, request):
         limited = check_login_limit(request)
         if limited is not None:
             return limited
-        serializer = TokenObtainPairSerializer(data=request.data, context={'request': request})
+        email = str(request.data.get('email') or '').strip().lower()
+        if email:
+            limited = check_login_email_limit(request, email)
+            if limited is not None:
+                return limited
+        serializer = TokenPairSerializer(data=request.data, context={'request': request})
         try:
             serializer.is_valid(raise_exception=True)
         except AuthenticationFailed:
@@ -132,17 +239,26 @@ class LoginView(generics.GenericAPIView):
                 {'detail': _('Неверный email или пароль.')},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
+        user = serializer.user
+        if not user.email_verified:
+            return Response(
+                {
+                    'detail': _('Подтвердите email — мы отправили вам письмо со ссылкой.'),
+                    'code': 'email_unverified',
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
         data = serializer.validated_data
         response = Response({'detail': 'ok'})
         _set_auth_cookies(response, data['access'], data['refresh'])
-        if getattr(serializer, 'user', None):
-            _prune_user_sessions(serializer.user)
+        _prune_user_sessions(user)
         return response
 
 
 class RefreshView(generics.GenericAPIView):
     permission_classes = (permissions.AllowAny,)
 
+    @extend_schema(request=None, responses=None)
     def post(self, request):
         limited = check_auth_refresh_limit(request)
         if limited is not None:
@@ -176,6 +292,7 @@ class RefreshView(generics.GenericAPIView):
 class LogoutView(generics.GenericAPIView):
     permission_classes = (permissions.AllowAny,)
 
+    @extend_schema(request=None, responses=None)
     def post(self, request):
         refresh_token = request.COOKIES.get('refresh_token')
         if refresh_token:
@@ -207,15 +324,12 @@ class MeView(generics.RetrieveUpdateAPIView):
                 f'{getattr(settings, "FRONTEND_URL", "http://localhost:8000")}'
                 f'/confirm-email?uid={uid}&token={token}'
             )
-            try:
-                send_email_change_email.delay(
-                    user.pending_email, confirm_url, settings.DEFAULT_FROM_EMAIL
-                )
-            except Exception:
-                logger.warning('email change: broker unavailable, sending synchronously')
-                send_email_change_email.apply(
-                    args=[user.pending_email, confirm_url, settings.DEFAULT_FROM_EMAIL]
-                )
+            _enqueue_email(
+                send_email_change_email,
+                user.pending_email,
+                confirm_url,
+                settings.DEFAULT_FROM_EMAIL,
+            )
 
 
 class EmailChangeConfirmView(generics.GenericAPIView):
@@ -233,9 +347,6 @@ class EmailChangeConfirmView(generics.GenericAPIView):
             {'detail': _('Ссылка недействительна или истекла.')},
             status=status.HTTP_400_BAD_REQUEST,
         )
-
-        if _email_token_used(serializer.validated_data['uid'], serializer.validated_data['token']):
-            return _BAD
 
         try:
             uid = force_str(urlsafe_base64_decode(serializer.validated_data['uid']))
@@ -255,14 +366,26 @@ class EmailChangeConfirmView(generics.GenericAPIView):
                 status=status.HTTP_409_CONFLICT,
             )
 
-        _mark_email_token_used(serializer.validated_data['uid'], serializer.validated_data['token'])
+        if not _consume_email_token(
+            serializer.validated_data['uid'], serializer.validated_data['token']
+        ):
+            return _BAD
 
-        user.email = new_email
-        user.pending_email = None
-        user.save(update_fields=['email', 'pending_email'])
+        # Условный апдейт по pending_email: повторная/отменённая заявка не применится.
+        try:
+            updated = User.objects.filter(pk=user.pk, pending_email=new_email).update(
+                email=new_email, pending_email=None, email_verified=True
+            )
+        except IntegrityError:
+            return Response(
+                {'detail': _('Этот email уже занят.')},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if not updated:
+            return _BAD
 
         logger.info('email_changed: user=%s ip=%s', user.pk, _get_client_ip(None, request))
-        return Response({'email': user.email})
+        return Response({'email': new_email})
 
 
 class EmailChangeCancelView(generics.GenericAPIView):
@@ -270,6 +393,7 @@ class EmailChangeCancelView(generics.GenericAPIView):
 
     permission_classes = (permissions.IsAuthenticated,)
 
+    @extend_schema(request=None, responses=None)
     def post(self, request):
         user = request.user
         if not user.pending_email:
@@ -288,6 +412,7 @@ class UsageView(generics.GenericAPIView):
 
     permission_classes = (permissions.IsAuthenticated,)
 
+    @extend_schema(request=None, responses=None)
     def get(self, request):
         limited = check_usage_limit(request)
         if limited is not None:
@@ -324,6 +449,9 @@ class ChangePasswordView(generics.GenericAPIView):
     permission_classes = (permissions.IsAuthenticated,)
     serializer_class = ChangePasswordSerializer
 
+    def get_serializer_context(self):
+        return {**super().get_serializer_context(), 'user': self.request.user}
+
     def post(self, request):
         limited = check_change_password_limit(request)
         if limited is not None:
@@ -348,14 +476,14 @@ class ChangePasswordView(generics.GenericAPIView):
             )
 
         user.set_password(new_pass)
-        user.save(update_fields=['password'])
+        _bump_token_version(user)
+        user.save(update_fields=['password', 'token_version'])
 
         logger.info('password_changed: user=%s ip=%s', user.pk, _get_client_ip(None, request))
 
         _blacklist_all_user_tokens(user)
 
-        # Выпускаем новые токены чтобы сессия осталась активной
-        refresh = RefreshToken.for_user(user)
+        refresh = _issue_refresh_token(user)
         response = Response({'detail': _('Пароль успешно изменён.')})
         _set_auth_cookies(response, str(refresh.access_token), str(refresh))
         return response
@@ -373,6 +501,10 @@ class PasswordResetRequestView(generics.GenericAPIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data['email']
 
+        limited = check_password_reset_email_limit(request, email)
+        if limited is not None:
+            return limited
+
         user = User.objects.filter(email__iexact=email).order_by('pk').first()
         if user:
             uid = urlsafe_base64_encode(force_bytes(user.pk))
@@ -381,10 +513,7 @@ class PasswordResetRequestView(generics.GenericAPIView):
                 f'{getattr(settings, "FRONTEND_URL", "http://localhost:8000")}'
                 f'/reset-password?uid={uid}&token={token}'
             )
-            try:
-                send_password_reset_email.delay(email, reset_url, settings.DEFAULT_FROM_EMAIL)
-            except Exception:
-                logger.warning('password reset: broker unavailable, email not queued')
+            _enqueue_email(send_password_reset_email, email, reset_url, settings.DEFAULT_FROM_EMAIL)
 
         return Response(
             {'detail': _('Если этот email зарегистрирован, вы получите письмо с инструкциями.')}
@@ -438,7 +567,9 @@ class PasswordResetConfirmView(generics.GenericAPIView):
             return _BAD
 
         user.set_password(serializer.validated_data['new_password'])
-        user.save(update_fields=['password'])
+        user.email_verified = True
+        _bump_token_version(user)
+        user.save(update_fields=['password', 'email_verified', 'token_version'])
 
         logger.info('password_reset_done: user=%s ip=%s', user.pk, _get_client_ip(None, request))
 

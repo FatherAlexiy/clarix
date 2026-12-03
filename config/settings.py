@@ -2,6 +2,7 @@ import os
 from datetime import timedelta
 from pathlib import Path
 
+import dj_database_url
 import yaml
 from django.utils.translation import gettext_lazy as _
 from dotenv import load_dotenv
@@ -57,6 +58,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'django_filters',
     'django_ratelimit',
+    'drf_spectacular',
     'whitenoise.runserver_nostatic',
     # Local apps
     'apps.users',
@@ -107,35 +109,12 @@ CHANNEL_LAYERS = {
     },
 }
 
-DATABASE_URL = os.getenv('DATABASE_URL')
-if DATABASE_URL:
-    import re
-
-    from django.core.exceptions import ImproperlyConfigured
-
-    _db_pattern = r'(?:postgresql|postgres)://(?P<user>[^:]+):(?P<password>[^@]+)@(?P<host>[^:]+):(?P<port>\d+)/(?P<db>.+)'
-    _db_match = re.match(_db_pattern, DATABASE_URL)
-    if not _db_match:
-        raise ImproperlyConfigured(
-            'DATABASE_URL has invalid format. Expected: postgresql://user:password@host:port/dbname'
-        )
-    DATABASES = {
-        'default': {
-            'ENGINE': 'django.db.backends.postgresql',
-            'NAME': _db_match.group('db'),
-            'USER': _db_match.group('user'),
-            'PASSWORD': _db_match.group('password'),
-            'HOST': _db_match.group('host'),
-            'PORT': _db_match.group('port'),
-        }
-    }
-else:
-    DATABASES = {
-        'default': {
-            'ENGINE': 'django.db.backends.sqlite3',
-            'NAME': BASE_DIR / 'db.sqlite3',
-        }
-    }
+DATABASES = {
+    'default': dj_database_url.config(
+        default=f'sqlite:///{BASE_DIR / "db.sqlite3"}',
+        conn_max_age=60,
+    )
+}
 
 # Custom user model
 AUTH_USER_MODEL = 'users.CustomUser'
@@ -146,12 +125,16 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 8},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
     },
     {
         'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
+    },
+    {
+        'NAME': 'apps.users.validators.ComplexityValidator',
     },
 ]
 
@@ -214,6 +197,18 @@ REST_FRAMEWORK = {
         'rest_framework.filters.SearchFilter',
         'rest_framework.filters.OrderingFilter',
     ],
+    'DEFAULT_VERSIONING_CLASS': 'rest_framework.versioning.AcceptHeaderVersioning',
+    'DEFAULT_VERSION': 'v1',
+    'ALLOWED_VERSIONS': ['v1'],
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Clarix API',
+    'DESCRIPTION': 'AI-заметки: аутентификация, заметки, гибридный поиск, публичные ссылки.',
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
+    'COMPONENT_SPLIT_REQUEST': True,
 }
 
 # ─── Celery ───────────────────────────────────────────────────────────────────
@@ -329,7 +324,9 @@ _RATE_LIMIT_DEFAULTS = {
     'public_note': {'rate': '30/m', 'retry_after': 60},
     'admin_login': {'rate': '10/15m', 'retry_after': 900},
     'login': {'rate': '10/15m', 'retry_after': 900},
+    'login_email': {'rate': '10/15m', 'retry_after': 900},
     'password_reset': {'rate': '3/h', 'retry_after': 3600},
+    'password_reset_email': {'rate': '3/h', 'retry_after': 3600},
     'password_reset_confirm': {'rate': '5/h', 'retry_after': 3600},
     'change_password': {'rate': '5/h', 'retry_after': 3600},
     'email_confirm': {'rate': '10/h', 'retry_after': 3600},
@@ -376,8 +373,16 @@ if not DEBUG:
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 SECURE_SSL_REDIRECT = os.getenv('SECURE_SSL_REDIRECT', 'False') == 'True'
 SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+X_FRAME_OPTIONS = 'DENY'
+CSRF_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_PATH = '/'
 
 # Число доверенных обратных прокси перед Django — по нему rate limiting
 # восстанавливает реальный IP клиента из X-Forwarded-For.

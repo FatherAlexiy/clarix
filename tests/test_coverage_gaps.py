@@ -123,7 +123,8 @@ def test_health_returns_503_when_db_down(api_client, monkeypatch):
     response = api_client.get('/api/health/')
 
     assert response.status_code == 503
-    assert response.json()['db'] == 'error'
+    assert response.json()['status'] == 'degraded'
+    assert 'db' not in response.json()
 
 
 # ─── Публичная ссылка: 404-диагностика ──────────────────────────────────────
@@ -272,7 +273,7 @@ def test_vector_branch_empty_when_no_embeddings_logged(auth_client, user, caplog
 @_postgres
 @pytest.mark.django_db
 def test_vector_branch_logs_exceeding_distance(auth_client, user, caplog_apps):
-    """Все эмбеддинги дальше порога → причина 'exceed max_cosine_distance'."""
+    """Все эмбеддинги дальше порога → причина 'no candidates within max_cosine_distance'."""
     from apps.notes import views as notes_views
 
     NoteFactory(user=user, title='дальняя заметка', content='xyqz', embedding=VECTOR)
@@ -290,7 +291,9 @@ def test_vector_branch_logs_exceeding_distance(auth_client, user, caplog_apps):
         response = auth_client.get('/api/notes/search/?q=xyqz')
 
     assert response.status_code == 200
-    assert any('exceed max_cosine_distance' in r.getMessage() for r in caplog_apps.records)
+    assert any(
+        'no candidates within max_cosine_distance' in r.getMessage() for r in caplog_apps.records
+    )
 
 
 # ─── config/views.py: spa-обёртка и handler429 ───────────────────────────────
@@ -341,4 +344,5 @@ def test_health_returns_503_when_cache_raises(api_client, monkeypatch):
     response = api_client.get('/api/health/')
 
     assert response.status_code == 503
-    assert response.json()['cache'] == 'error'
+    assert response.json()['status'] == 'degraded'
+    assert 'cache' not in response.json()

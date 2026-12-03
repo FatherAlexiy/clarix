@@ -3,6 +3,7 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path, re_path
 from django_ratelimit.decorators import ratelimit
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 from .views import health, spa
 
@@ -20,5 +21,11 @@ urlpatterns = [
     path('api/auth/', include('apps.users.urls')),
     path('api/notes/', include('apps.notes.urls')),
     path('api/health/', health, name='health'),
+    path('api/schema/', SpectacularAPIView.as_view(), name='api-schema'),
+    path(
+        'api/schema/swagger-ui/',
+        SpectacularSwaggerView.as_view(url_name='api-schema'),
+        name='api-schema-swagger-ui',
+    ),
     re_path(r'^(?!static/|api/).*$', spa, name='spa'),
 ] + static(settings.STATIC_URL, document_root=settings.BASE_DIR / 'static')

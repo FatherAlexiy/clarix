@@ -55,6 +55,49 @@ def send_password_reset_email(self, to_email: str, reset_url: str, from_email: s
 
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
+def send_verification_email(self, to_email: str, verify_url: str, from_email: str):
+    subject = _('Подтверждение регистрации — Clarix')
+    text_message = _(
+        'Вы зарегистрировались в Clarix.\n\n'
+        'Подтвердите email по ссылке:\n\n'
+        '{verify_url}\n\n'
+        'Ссылка действительна 1 час. Если вы не регистрировались — проигнорируйте письмо.'
+    ).format(verify_url=verify_url)
+    html_message = (
+        '<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto">'
+        '<h2 style="color:#111">{title}</h2>'
+        '<p>{intro}</p>'
+        '<p style="margin:24px 0">'
+        '<a href="{verify_url}" style="background:#3b82f6;color:#fff;padding:10px 18px;'
+        'border-radius:8px;text-decoration:none">{button}</a></p>'
+        '<p style="color:#666">{link_label}: '
+        '<a href="{verify_url}">{verify_url}</a></p>'
+        '<p style="color:#999">{ignore}</p>'
+        '</div>'
+    ).format(
+        title=_('Подтверждение регистрации — Clarix'),
+        intro=_('Нажмите кнопку, чтобы подтвердить email и войти:'),
+        verify_url=escape(verify_url),
+        button=_('Подтвердить email'),
+        link_label=_('Если кнопка не работает, перейдите по ссылке'),
+        ignore=_('Если вы не регистрировались — просто проигнорируйте это письмо.'),
+    )
+    try:
+        msg = EmailMultiAlternatives(
+            subject=subject,
+            body=text_message,
+            from_email=from_email,
+            to=[to_email],
+        )
+        msg.attach_alternative(html_message, 'text/html')
+        msg.send()
+        logger.info('Verification email sent')
+    except Exception as exc:
+        logger.error('Failed to send verification email: %s', type(exc).__name__)
+        raise self.retry(exc=exc) from exc
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=60)
 def send_email_change_email(self, to_email: str, confirm_url: str, from_email: str):
     subject = _('Подтверждение email — Clarix')
     text_message = _(

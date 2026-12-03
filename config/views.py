@@ -5,8 +5,26 @@ from django.db import connection
 from django.http import JsonResponse
 from django.shortcuts import render
 from django.utils.translation import gettext as _
+from django.views.decorators.csrf import ensure_csrf_cookie
+
+_jwt_auth = None
 
 
+def _request_jwt_user(request):
+    """JWT-пользователь для не-DRF view (health): cookie-аутентификация вручную."""
+    global _jwt_auth
+    if _jwt_auth is None:
+        from apps.users.authentication import JWTCookieAuthentication
+
+        _jwt_auth = JWTCookieAuthentication()
+    try:
+        result = _jwt_auth.authenticate(request)
+    except Exception:
+        return None
+    return result[0] if result else None
+
+
+@ensure_csrf_cookie
 def spa(request):
     response = render(request, 'index.html')
     # Публичные ссылки не индексируются поисковиками — приватность /public/*
@@ -16,7 +34,7 @@ def spa(request):
 
 
 def health(request):
-    """GET /api/health/ — статус приложения для docker healthcheck и мониторинга."""
+    """GET /api/health/ — статус для docker healthcheck и мониторинга."""
     checks = {}
     try:
         with connection.cursor() as cur:
@@ -37,10 +55,11 @@ def health(request):
         checks['broker'] = 'error'
 
     healthy = all(v == 'ok' for v in checks.values())
-    return JsonResponse(
-        {'status': 'ok' if healthy else 'degraded', **checks},
-        status=200 if healthy else 503,
-    )
+    body = {'status': 'ok' if healthy else 'degraded'}
+    user = _request_jwt_user(request)
+    if user is not None and (user.is_staff or user.is_superuser):
+        body.update(checks)
+    return JsonResponse(body, status=200 if healthy else 503)
 
 
 def ratelimited_error(request, exception=None):

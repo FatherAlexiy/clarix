@@ -63,10 +63,15 @@ def api_client():
 
 @pytest.fixture
 def auth_client(user):
-    """APIClient с cookie access_token для пользователя `user`."""
+    """APIClient с cookie access_token для пользователя `user`.
+
+    Cookie-аутентификация требует double-submit CSRF: cookie csrftoken + заголовок.
+    """
     client = APIClient()
     token = RefreshToken.for_user(user)
     client.cookies['access_token'] = str(token.access_token)
+    client.cookies['csrftoken'] = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'
+    client.credentials(HTTP_X_CSRFTOKEN='A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6')
     return client
 
 
@@ -76,6 +81,8 @@ def other_auth_client(other_user):
     client = APIClient()
     token = RefreshToken.for_user(other_user)
     client.cookies['access_token'] = str(token.access_token)
+    client.cookies['csrftoken'] = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'
+    client.credentials(HTTP_X_CSRFTOKEN='A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6')
     return client
 
 

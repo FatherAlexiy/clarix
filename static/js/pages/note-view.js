@@ -152,7 +152,7 @@ function _renderTags(note) {
         style="background-color:${safeColor}25;color:${textColor};border:1px solid ${safeColor}50">#${escapeHtml(item.tag)}</span>`;
     }).join('');
   }
-  return plain.map(t => `<span class="tag">#${escapeHtml(t)}</span>`).join('');
+  return plain.map(tag => `<span class="tag">#${escapeHtml(tag)}</span>`).join('');
 }
 
 function _renderAIBlock(note, tags) {

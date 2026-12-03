@@ -205,6 +205,7 @@ jobs:
           POSTGRES_DB=clarix
           POSTGRES_USER=postgres
           POSTGRES_PASSWORD=postgres
+          EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend
           EOF
 
       - name: Start compose stack

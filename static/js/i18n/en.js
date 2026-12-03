@@ -73,6 +73,10 @@ export default {
   'auth.login.forgot': 'Forgot password?',
   'auth.login.no_account': 'No account yet?',
   'auth.login.to_register': 'Sign up',
+  'auth.login.email_unverified': 'Verify your email — we sent you a confirmation link.',
+  'auth.login.resend': 'Send the email again',
+  'auth.login.resend_sent': 'Email sent. Check your inbox.',
+  'auth.login.resend_failed': 'Could not send the email. Please try again later.',
 
   // ── register ──
   'auth.register.title': 'Sign up',
@@ -86,6 +90,9 @@ export default {
   'auth.register.mismatch': 'Passwords do not match',
   'auth.register.has_account': 'Already have an account?',
   'auth.register.to_login': 'Sign in',
+  'auth.register.success_title': 'Check your inbox',
+  'auth.register.success_text':
+    'We sent a confirmation link to {email}. Follow it to activate your account.',
 
   // ── forgot password ──
   'auth.forgot.title': 'Password recovery',
@@ -116,6 +123,15 @@ export default {
   'auth.reset.saving': 'Saving…',
   'auth.reset.password_too_short': 'Password must be at least 8 characters',
   'auth.reset.mismatch': 'Passwords do not match',
+
+  // ── verify email (registration) ──
+  'auth.verify.checking': 'Verifying link…',
+  'auth.verify.invalid_title': 'Invalid link',
+  'auth.verify.invalid_text':
+    'The email verification link has expired or was already used. Register again or request a new email from the sign-in page.',
+  'auth.verify.done_title': 'Email verified',
+  'auth.verify.done_text': 'Account activated — you can sign in now.',
+  'auth.verify.back_to_login': 'Sign in',
   'auth.reset.failed': 'Password reset failed. Please request a new link.',
   'auth.reset.success_title': 'Password changed',
   'auth.reset.success_text': 'Your password has been changed. Sign in with the new password.',

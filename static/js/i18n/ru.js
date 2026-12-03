@@ -73,6 +73,10 @@ export default {
   'auth.login.forgot': 'Забыли пароль?',
   'auth.login.no_account': 'Нет аккаунта?',
   'auth.login.to_register': 'Зарегистрироваться',
+  'auth.login.email_unverified': 'Подтвердите email — мы отправили вам письмо со ссылкой.',
+  'auth.login.resend': 'Отправить письмо ещё раз',
+  'auth.login.resend_sent': 'Письмо отправлено. Проверьте почту.',
+  'auth.login.resend_failed': 'Не удалось отправить письмо. Попробуйте позже.',
 
   // ── register ──
   'auth.register.title': 'Регистрация',
@@ -86,6 +90,9 @@ export default {
   'auth.register.mismatch': 'Пароли не совпадают',
   'auth.register.has_account': 'Уже есть аккаунт?',
   'auth.register.to_login': 'Войти',
+  'auth.register.success_title': 'Проверьте почту',
+  'auth.register.success_text':
+    'Мы отправили письмо со ссылкой подтверждения на {email}. Перейдите по ней, чтобы активировать аккаунт.',
 
   // ── forgot password ──
   'auth.forgot.title': 'Восстановление пароля',
@@ -116,6 +123,14 @@ export default {
   'auth.reset.saving': 'Сохранение…',
   'auth.reset.password_too_short': 'Пароль должен быть не менее 8 символов',
   'auth.reset.mismatch': 'Пароли не совпадают',
+  // ── verify email (регистрация) ──
+  'auth.verify.checking': 'Проверка ссылки…',
+  'auth.verify.invalid_title': 'Ссылка недействительна',
+  'auth.verify.invalid_text':
+    'Ссылка подтверждения email истекла или уже была использована. Зарегистрируйтесь заново или запросите новое письмо на странице входа.',
+  'auth.verify.done_title': 'Email подтверждён',
+  'auth.verify.done_text': 'Аккаунт активирован — теперь вы можете войти.',
+  'auth.verify.back_to_login': 'Войти',
   'auth.reset.failed': 'Ошибка сброса пароля. Запросите новую ссылку.',
   'auth.reset.success_title': 'Пароль изменён',
   'auth.reset.success_text': 'Ваш пароль успешно изменён. Войдите с новым паролем.',

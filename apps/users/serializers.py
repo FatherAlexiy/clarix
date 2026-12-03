@@ -1,8 +1,21 @@
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 User = get_user_model()
+
+
+class TokenPairSerializer(TokenObtainPairSerializer):
+    """claim tv (token_version)"""
+
+    @classmethod
+    def get_token(cls, user):
+        token = super().get_token(user)
+        token['tv'] = user.token_version
+        return token
 
 
 def normalize_email(value: str) -> str:
@@ -12,9 +25,7 @@ def normalize_email(value: str) -> str:
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(
         write_only=True,
-        min_length=8,
         error_messages={
-            'min_length': 'Пароль должен быть не менее 8 символов.',
             'blank': 'Пароль обязателен.',
             'required': 'Пароль обязателен.',
         },
@@ -44,13 +55,21 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Имя не может быть пустым.')
         return username
 
+    def validate_password(self, value):
+        validate_password(value)
+        return value
+
     def create(self, validated_data):
-        user = User.objects.create_user(
+        user = User(email=validated_data['email'], username=validated_data.get('username', ''))
+        try:
+            validate_password(validated_data['password'], user=user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({'password': list(exc.messages)}) from exc
+        return User.objects.create_user(
             email=validated_data['email'],
             username=validated_data.get('username', ''),
             password=validated_data['password'],
         )
-        return user
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -68,12 +87,13 @@ class UserSerializer(serializers.ModelSerializer):
             'id',
             'email',
             'pending_email',
+            'email_verified',
             'username',
             'telegram_id',
             'created_at',
             'ui_preferences',
         )
-        read_only_fields = ('id', 'pending_email', 'telegram_id', 'created_at')
+        read_only_fields = ('id', 'pending_email', 'email_verified', 'telegram_id', 'created_at')
 
     def validate_email(self, value):
         email = (value or '').strip().lower()
@@ -104,14 +124,16 @@ class ChangePasswordSerializer(serializers.Serializer):
     current_password = serializers.CharField(write_only=True)
     new_password = serializers.CharField(
         write_only=True,
-        min_length=8,
         error_messages={
-            'min_length': 'Пароль должен быть не менее 8 символов.',
             'blank': 'Пароль обязателен.',
             'required': 'Пароль обязателен.',
         },
     )
     confirm_password = serializers.CharField(write_only=True)
+
+    def validate_new_password(self, value):
+        validate_password(value, self.context.get('user'))
+        return value
 
     def validate(self, data):
         if data['new_password'] != data['confirm_password']:
@@ -137,15 +159,17 @@ class PasswordResetConfirmSerializer(serializers.Serializer):
     uid = serializers.CharField()
     token = serializers.CharField()
     new_password = serializers.CharField(
-        min_length=8,
         write_only=True,
         error_messages={
-            'min_length': 'Пароль должен быть не менее 8 символов.',
             'blank': 'Пароль обязателен.',
             'required': 'Пароль обязателен.',
         },
     )
     confirm_password = serializers.CharField(write_only=True)
+
+    def validate_new_password(self, value):
+        validate_password(value)
+        return value
 
     def validate(self, data):
         if data['new_password'] != data['confirm_password']:

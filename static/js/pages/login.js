@@ -1,3 +1,4 @@
+import { api } from '../api.js';
 import { auth } from '../auth.js';
 import { router } from '../spa-router.js';
 import { icon } from '../components/icons.js';
@@ -84,10 +85,38 @@ export function renderLoginPage() {
       await auth.login(email, password);
       router.navigate('/notes');
     } catch (err) {
-      showError(err.message || t('auth.login.failed'));
+      if (err.status === 403 && err.data?.code === 'email_unverified') {
+        showError(t('auth.login.email_unverified'));
+        _showResend(email);
+      } else {
+        showError(err.message || t('auth.login.failed'));
+      }
       setLoading(false);
     }
   });
+
+  function _showResend(email) {
+    if (document.getElementById('resend-btn')) return;
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'text-align:center;margin-top:.75rem';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'resend-btn';
+    btn.className = 'btn btn-secondary btn-sm';
+    btn.textContent = t('auth.login.resend');
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        await api.resendVerification(email);
+        showError(t('auth.login.resend_sent'));
+      } catch {
+        showError(t('auth.login.resend_failed'));
+        btn.disabled = false;
+      }
+    });
+    wrap.appendChild(btn);
+    errorEl.insertAdjacentElement('afterend', wrap);
+  }
 
   function showError(msg) {
     errorEl.textContent = msg;

@@ -9,6 +9,7 @@ from django.core.cache import cache
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.utils import OpenApiParameter, OpenApiTypes, extend_schema
 from pgvector.django import CosineDistance
 from rest_framework import filters, permissions, status, viewsets
 from rest_framework.decorators import action
@@ -26,6 +27,7 @@ from .tasks import (
     PIPELINE_DEADLINE_SECONDS,
     STALE_AI_SECONDS,
     _friendly_ai_error,
+    _release_pipeline_lock,
     ai_pipeline_failed,
     embed_query,
     generate_embedding,
@@ -35,15 +37,9 @@ from .tasks import (
 
 logger = logging.getLogger(__name__)
 
-QUERY_EMBEDDING_TTL = 3600  # кэш эмбеддингов поисковых запросов (сек)
-QUERY_EMBEDDING_CACHE_MAX = 500  # максимум кэшированных векторов запросов
+QUERY_EMBEDDING_TTL = 3600  # кэш эмбеддингов поисковых запросов (сек); объём ограничен TTL
 HYBRID_CANDIDATES = 50  # размер каждой ветки (FTS/вектор) до RRF-слияния
 RRF_K = 60  # константа Reciprocal Rank Fusion
-
-
-def _release_pipeline_lock(note_id: str):
-    cache.delete(f'ai:pipeline:{note_id}')
-    cache.delete(f'ai:pipeline:until:{note_id}')
 
 
 def _mark_pipeline_failed(note_id: str, err: str):
@@ -60,9 +56,10 @@ def _mark_pipeline_failed(note_id: str, err: str):
 def _queue_ai_pipeline(note_id: str, force: bool = False):
     """Параллельно саммари и теги, затем эмбеддинг; on_error — fallback при фейле."""
     lock_key = f'ai:pipeline:{note_id}'
-    if not force and not cache.add(lock_key, 1, timeout=STALE_AI_SECONDS):
+    if force:
+        cache.delete(lock_key)
+    if not cache.add(lock_key, 1, timeout=STALE_AI_SECONDS):
         return
-    cache.set(lock_key, 1, timeout=STALE_AI_SECONDS)
     cache.set(
         f'ai:pipeline:until:{note_id}',
         time.time() + PIPELINE_DEADLINE_SECONDS,
@@ -129,15 +126,7 @@ def _hybrid_merge(fts_notes, vector_notes, top_k: int, rrf_k: int = RRF_K) -> li
 
 
 def _cache_query_vector(cache_key: str, query_vector):
-    """Кэш эмбеддингов запросов с ограничением объёма (вытеснение старейших)."""
     cache.set(cache_key, query_vector, timeout=QUERY_EMBEDDING_TTL)
-    index_key = 'ai:embed:index'
-    keys = cache.get(index_key) or []
-    if cache_key not in keys:
-        keys.append(cache_key)
-        while len(keys) > QUERY_EMBEDDING_CACHE_MAX:
-            cache.delete(keys.pop(0))
-        cache.set(index_key, keys, timeout=QUERY_EMBEDDING_TTL)
 
 
 def _worker_alive() -> bool:
@@ -161,6 +150,8 @@ class NoteViewSet(viewsets.ModelViewSet):
     ordering = ['-created_at']
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Note.objects.none()
         qs = Note.objects.filter(user=self.request.user).select_related('user')
         if self.action == 'list':
             archived = self.request.query_params.get('archived', 'false').lower()
@@ -192,6 +183,7 @@ class NoteViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         note = serializer.save(user=self.request.user)
+        _notify_note_created(self, note)
         _queue_ai_pipeline(str(note.id))
 
     def perform_update(self, serializer):
@@ -274,7 +266,6 @@ class NoteViewSet(viewsets.ModelViewSet):
 
         # Векторная ветка: эмбеддинг запроса берём из воркера (кэш → задача)
         vector_notes = []
-        vector_total = 0
         vector_reason = None
         cache_key = f'ai:embed:{hashlib.sha256(q.encode()).hexdigest()}'
         query_vector = cache.get(cache_key)
@@ -297,16 +288,13 @@ class NoteViewSet(viewsets.ModelViewSet):
             vector_qs = Note.objects.filter(
                 user=request.user, is_archived=archived, embedding__isnull=False
             ).annotate(distance=CosineDistance('embedding', query_vector))
-            vector_total = vector_qs.count()
             vector_notes = list(
                 vector_qs.filter(distance__lte=max_distance).order_by('distance')[:candidates]
             )
-            if not vector_notes:
-                vector_reason = (
-                    f'all {vector_total} embeddings exceed max_cosine_distance={max_distance}'
-                    if vector_total
-                    else 'no notes with embedding'
-                )
+            if not vector_notes and not vector_qs.exists():
+                vector_reason = 'no notes with embedding'
+            elif not vector_notes:
+                vector_reason = f'no candidates within max_cosine_distance={max_distance}'
 
         ordered_ids = _hybrid_merge(fts_notes, vector_notes, top_k, rrf_k)
         by_id = {
@@ -326,6 +314,9 @@ class NoteViewSet(viewsets.ModelViewSet):
         return Response(self.get_serializer(notes, many=True).data)
 
     # GET /api/notes/public/{token}/
+    @extend_schema(
+        parameters=[OpenApiParameter('token', OpenApiTypes.STR, OpenApiParameter.PATH)],
+    )
     @action(
         detail=False,
         methods=['get'],
@@ -340,15 +331,16 @@ class NoteViewSet(viewsets.ModelViewSet):
             note = Note.objects.get(public_token=token, is_public=True)
         except Note.DoesNotExist:
             exists = Note.objects.filter(public_token=token).only('pk', 'is_public').first()
+            log_token = (token or '')[:8]
             if exists:
                 logger.warning(
-                    'public note 404: token=%s exists (note=%s) but is_public=%s',
-                    token,
+                    'public note 404: token~%s exists (note=%s) but is_public=%s',
+                    log_token,
                     exists.pk,
                     exists.is_public,
                 )
             else:
-                logger.warning('public note 404: token=%s not found', token)
+                logger.warning('public note 404: token~%s not found', log_token)
             return Response(
                 {'detail': _('Заметка не найдена или доступ закрыт.')},
                 status=status.HTTP_404_NOT_FOUND,

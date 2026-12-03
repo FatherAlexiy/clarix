@@ -13,6 +13,8 @@ from .views import (
     RefreshView,
     RegisterView,
     UsageView,
+    VerifyEmailResendView,
+    VerifyEmailView,
 )
 
 urlpatterns = [
@@ -22,6 +24,8 @@ urlpatterns = [
     path('logout/', LogoutView.as_view(), name='auth_logout'),
     path('me/', MeView.as_view(), name='auth_me'),
     path('usage/', UsageView.as_view(), name='auth_usage'),
+    path('verify-email/', VerifyEmailView.as_view(), name='auth_verify_email'),
+    path('verify-email/resend/', VerifyEmailResendView.as_view(), name='auth_verify_email_resend'),
     path('email/confirm/', EmailChangeConfirmView.as_view(), name='auth_email_confirm'),
     path('email/cancel/', EmailChangeCancelView.as_view(), name='auth_email_cancel'),
     path('change-password/', ChangePasswordView.as_view(), name='auth_change_password'),

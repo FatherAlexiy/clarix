@@ -160,7 +160,7 @@ E2E также запускается в CI (job `e2e`) против compose-с�
 | `GROQ_MAX_CONCURRENT` / `GROQ_QUEUE_TIMEOUT` | Нет | Одновременных запросов к Groq (семафор воркера) / ожидание слота, сек | `2` / `20` |
 | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Нет | Данные БД для docker-compose | `clarix` / `postgres` / `postgres` |
 | `FRONTEND_URL` | Да (prod) | Публичный HTTPS-домен для ссылок в письмах (сброс пароля, смена email). При localhost в production приложение предупреждает на старте | `https://app.example.com` |
-| `EMAIL_BACKEND` | Нет | Почтовый бэкенд. По умолчанию SMTP; `django.core.mail.backends.console.EmailBackend` — только для локальной разработки (печать писем в stdout) | `django.core.mail.backends.smtp.EmailBackend` |
+| `EMAIL_BACKEND` | Нет | Почтовый бэкенд. По умолчанию SMTP; `django.core.mail.backends.console.EmailBackend` — только для локальной разработки (печать писем в stdout). Для DEBUG по умолчанию SafeConsoleEmailBackend — техстрока без ссылок и токенов | `django.core.mail.backends.smtp.EmailBackend` |
 | `EMAIL_HOST` / `EMAIL_PORT` / `EMAIL_USE_TLS` | Нет | SMTP для писем сброса пароля | `smtp.gmail.com` / `587` / `True` |
 | `EMAIL_TIMEOUT` | Нет | Таймаут SMTP-соединения, сек (чтобы отправка не висла на сетевом фейле) | `15` |
 | `EMAIL_HOST_USER` / `EMAIL_HOST_PASSWORD` / `DEFAULT_FROM_EMAIL` | Нет | Учётка SMTP и адрес отправителя | `noreply@clarix.app` |
@@ -192,10 +192,16 @@ E2E также запускается в CI (job `e2e`) против compose-с�
 | `fts.config` | языковая конфигурация tsvector (`russian` — стемминг русских форм) |
 
 
-Группы лимитов: `register`, `login`, `auth_refresh`, `usage`,
-`password_reset`, `password_reset_validate`, `password_reset_confirm`,
-`change_password`, `email_confirm`, `note_create`, `note_search`,
-`public_note`, `admin_login`, `default`.
+Группы лимитов: `register`, `login`, `login_email`, `auth_refresh`, `usage`,
+`password_reset`, `password_reset_email`, `password_reset_validate`,
+`password_reset_confirm`, `change_password`, `email_confirm`, `note_create`,
+`note_search`, `public_note`, `admin_login`, `default`.
+
+### OpenAPI
+
+Схема API: `GET /api/schema/` (OpenAPI 3), интерактивная документация:
+`/api/schema/swagger-ui/`. Версионирование — через заголовок `Accept: application/json; version=v1`
+(без заголовка используется дефолтная `v1`).
 
 Гибридный поиск (`/api/notes/search/`) фильтруется по контексту: активный поиск
 возвращает только неархивированные заметки, `?archived=true` — только архивные.

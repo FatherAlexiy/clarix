@@ -25,6 +25,7 @@ class UserFactory(DjangoModelFactory):
     email = factory.LazyAttribute(lambda o: fake.unique.email())
     username = factory.LazyAttribute(lambda o: fake.unique.user_name())
     password = factory.LazyFunction(lambda: make_password('testpass123'))
+    email_verified = True
 
 
 # ─── Notes ────────────────────────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+import ipaddress
 import re
 
 from django.conf import settings
@@ -56,18 +57,33 @@ def get_usage(group, key_value):
 
 
 def _get_client_ip(group, request):
-    num_proxies = getattr(settings, 'NUM_PROXIES', 1)
-    if num_proxies > 0:
-        xff = request.META.get('HTTP_X_FORWARDED_FOR', '')
-        if xff:
-            ips = [ip.strip() for ip in xff.split(',')]
-            if len(ips) >= num_proxies:
-                return ips[-num_proxies]
-    return request.META.get('REMOTE_ADDR', '127.0.0.1')
+    """IP клиента с учётом числа доверенных прокси (NUM_PROXIES)"""
+    remote = request.META.get('REMOTE_ADDR') or '0.0.0.0'  # noqa: S104
+    num_proxies = getattr(settings, 'NUM_PROXIES', 0)
+    if num_proxies <= 0:
+        return remote
+    xff = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    if xff:
+        ips = [ip.strip() for ip in xff.split(',') if ip.strip()]
+        if len(ips) >= num_proxies:
+            candidate = ips[-num_proxies]
+            try:
+                ipaddress.ip_address(candidate)
+                return candidate
+            except ValueError:
+                pass
+    return remote
 
 
 def _get_user_key(group, request):
     return str(request.user.pk)
+
+
+def _get_email_key(email: str):
+    def key(group, request):
+        return f'email:{email}'
+
+    return key
 
 
 def _group_config(group: str) -> dict:
@@ -105,8 +121,18 @@ def check_login_limit(request):
     return _check_limit(request, 'login', _get_client_ip)
 
 
+def check_login_email_limit(request, email):
+    """Перебор одного аккаунта с разных IP не обходит лимит входа."""
+    return _check_limit(request, 'login_email', _get_email_key(email))
+
+
 def check_password_reset_limit(request):
     return _check_limit(request, 'password_reset', _get_client_ip)
+
+
+def check_password_reset_email_limit(request, email):
+    """Email-бомбинг одного адреса с разных IP ограничен отдельным лимитом."""
+    return _check_limit(request, 'password_reset_email', _get_email_key(email))
 
 
 def check_password_reset_confirm_limit(request):

@@ -77,7 +77,7 @@ def _confirm_payload(user, token):
 def test_email_confirm_flow_applies_new_email(api_client, user):
     from django.contrib.auth.tokens import default_token_generator
 
-    api_client.cookies['access_token'] = _access_cookie(user)
+    _login_as(api_client, user)
 
     api_client.patch(ME, {'email': 'final@example.com'}, format='json')
     user.refresh_from_db()
@@ -97,6 +97,13 @@ def _access_cookie(user):
     from rest_framework_simplejwt.tokens import RefreshToken
 
     return str(RefreshToken.for_user(user).access_token)
+
+
+def _login_as(api_client, user):
+    """Cookie-аутентификация с double-submit CSRF (как это делает фронт)."""
+    api_client.cookies['access_token'] = _access_cookie(user)
+    api_client.cookies['csrftoken'] = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'
+    api_client.credentials(HTTP_X_CSRFTOKEN='A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6')
 
 
 def test_email_confirm_invalid_token_rejected(api_client, user):
@@ -187,7 +194,7 @@ def test_email_confirm_token_not_reusable(api_client, user):
     """Одноразовость: повторное подтверждение тем же token → 400."""
     from django.contrib.auth.tokens import default_token_generator
 
-    api_client.cookies['access_token'] = _access_cookie(user)
+    _login_as(api_client, user)
 
     api_client.patch(ME, {'email': 'once@example.com'}, format='json')
     user.refresh_from_db()

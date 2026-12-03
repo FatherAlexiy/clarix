@@ -1,5 +1,4 @@
 import { auth } from '../auth.js';
-import { router } from '../spa-router.js';
 import { icon } from '../components/icons.js';
 import { t, setPageTitle } from '../i18n/index.js';
 
@@ -94,12 +93,30 @@ export function renderRegisterPage() {
 
     try {
       await auth.register(email, password);
-      router.navigate('/notes');
+      _renderSuccess(email);
     } catch (err) {
       showError(err.message || t('auth.register.failed'));
       setLoading(false);
     }
   });
+
+  function _renderSuccess(email) {
+    document.getElementById('app').innerHTML = `
+      <div class="auth-shell">
+        <main class="auth-main">
+          <div class="auth-card card">
+            <div class="auth-card-body" style="text-align:center">
+              <h1 class="auth-card-title">${t('auth.register.success_title')}</h1>
+              <p class="auth-card-subtitle">${t('auth.register.success_text', { email })}</p>
+              <div style="margin-top:1.25rem">
+                <a href="/login" class="btn btn-primary">${t('auth.register.to_login')}</a>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    `;
+  }
 
   function showError(msg) {
     errorEl.textContent = msg;

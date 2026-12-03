@@ -6,8 +6,19 @@ HEALTH = '/api/health/'
 
 
 @pytest.mark.django_db
-def test_health_returns_200_when_db_and_cache_ok(api_client):
+def test_health_returns_200_when_ok(api_client):
     response = api_client.get(HEALTH)
+
+    assert response.status_code == 200
+    assert response.json()['status'] == 'ok'
+
+
+@pytest.mark.django_db
+def test_health_details_for_staff(auth_client, user, django_user_model):
+    """staff-пользователь видит разбор по компонентам."""
+    django_user_model.objects.filter(pk=user.pk).update(is_staff=True)
+
+    response = auth_client.get(HEALTH)
 
     assert response.status_code == 200
     assert response.json()['status'] == 'ok'
@@ -29,7 +40,7 @@ def test_health_returns_503_when_broker_down(api_client, monkeypatch):
 
     assert response.status_code == 503
     assert response.json()['status'] == 'degraded'
-    assert response.json()['broker'] == 'error'
+    assert 'broker' not in response.json()  # детали анониму не отдаются
 
 
 @pytest.mark.django_db
@@ -44,4 +55,4 @@ def test_health_returns_503_when_cache_down(api_client, settings):
 
     assert response.status_code == 503
     assert response.json()['status'] == 'degraded'
-    assert response.json()['cache'] == 'error'
+    assert 'cache' not in response.json()

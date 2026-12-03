@@ -7,10 +7,11 @@ test('все заметки: бесконечный скролл догружа�
 
   // 23 заметки через API (сессия уже в cookies браузера)
   await page.evaluate(async () => {
+    const csrf = document.cookie.match(/(?:^|; )csrftoken=([^;]*)/)?.[1] || '';
     for (let i = 1; i <= 23; i++) {
       const res = await fetch('/api/notes/', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
         credentials: 'include',
         body: JSON.stringify({
           title: `Скролл-заметка ${String(i).padStart(2, '0')}`,

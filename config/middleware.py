@@ -1,4 +1,5 @@
 import logging
+from secrets import compare_digest
 from urllib.parse import urlparse
 
 from django.conf import settings
@@ -59,6 +60,7 @@ class ContentSecurityPolicyMiddleware:
 
 
 _UNSAFE_METHODS = {'POST', 'PUT', 'PATCH', 'DELETE'}
+_ADMIN_PATHS = ('/admin/',)
 
 
 def _referer_origin(referer: str) -> str:
@@ -71,22 +73,27 @@ def _referer_origin(referer: str) -> str:
 
 
 class OriginValidationMiddleware:
-    """CSRF-защита cookie-аутентификации: Origin/Referer на мутациях (дополнение к SameSite)."""
+    """CSRF-защита cookie-аутентификации: Origin/Referer + double-submit токен"""
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        if request.method in _UNSAFE_METHODS:
-            allowed = self._allowed_origins(request)
+        if request.method in _UNSAFE_METHODS and not request.path.startswith(_ADMIN_PATHS):
             origin = (request.META.get('HTTP_ORIGIN') or '').lower().rstrip('/')
             if not origin:
                 origin = _referer_origin(request.META.get('HTTP_REFERER'))
-            if origin and origin not in allowed:
+            if origin and origin not in self._allowed_origins(request):
                 logger.warning(
                     'Blocked cross-origin %s %s from %s', request.method, request.path, origin
                 )
                 return HttpResponseForbidden('Cross-origin request blocked')
+
+            if request.COOKIES.get('access_token') or request.COOKIES.get('refresh_token'):
+                cookie_token = request.COOKIES.get('csrftoken', '')
+                header_token = request.headers.get('X-CSRFToken', '')
+                if not cookie_token or not compare_digest(cookie_token, header_token):
+                    return HttpResponseForbidden('CSRF token missing or invalid')
         return self.get_response(request)
 
     @staticmethod

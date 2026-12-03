@@ -32,8 +32,7 @@ class Auth {
   }
 
   async register(email, password) {
-    this.user = await api.register(email, password);
-    this._notify();
+    await api.register(email, password);
   }
 
   async logout() {

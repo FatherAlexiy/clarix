@@ -13,6 +13,7 @@ import { renderPublicNotePage } from './pages/public-note.js';
 import { renderArchivePage } from './pages/archive.js';
 import { renderSettingsPage } from './pages/settings.js';
 import { renderConfirmEmailPage } from './pages/confirm-email.js';
+import { renderVerifyEmailPage } from './pages/verify-email.js';
 import { renderForgotPasswordPage } from './pages/forgot-password.js';
 import { renderResetPasswordPage } from './pages/reset-password.js';
 import { renderResetPasswordSuccessPage } from './pages/reset-password-success.js';
@@ -41,6 +42,7 @@ async function boot() {
     .add('/reset-password/success', renderResetPasswordSuccessPage)
     .add('/reset-password', renderResetPasswordPage)
     .add('/confirm-email', renderConfirmEmailPage)
+    .add('/verify-email', renderVerifyEmailPage)
     .add('/settings', renderSettingsPage, { requiresAuth: true })
     .add('/notes', renderNotesPage, { requiresAuth: true })
     .add('/archive', renderArchivePage, { requiresAuth: true })
